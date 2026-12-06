@@ -1,4 +1,4 @@
-name: Deploy Live Production (cPanel Git)
+name: Build Production dist on main (cPanel)
 
 on:
   push:
@@ -10,21 +10,20 @@ permissions:
   contents: write
 
 concurrency:
-  group: cpanel-deploy-live
+  group: cpanel-build-main
   cancel-in-progress: false
 
 jobs:
-  build-and-publish-live:
-    name: Build & Publish deploy-live for cPanel Git Version Control
+  build-dist-on-main:
+    name: Build & Sync dist/ on main for cPanel Git Version Control
     runs-on: ubuntu-latest
-    environment: production
 
     steps:
       - name: Checkout main branch (SHA-256 compatible)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git clone --depth=1 --branch "${GITHUB_REF_NAME}" "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          git clone --depth=1 --branch main "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -40,36 +39,16 @@ jobs:
           VITE_APP_ENV: production
         run: npm run build
 
-      - name: Generate .cpanel.yml inside dist/ for cPanel Git Version Control
-        env:
-          CPANEL_LIVE_PATH: ${{ vars.CPANEL_LIVE_PATH }}
-        run: |
-          if [ -n "$CPANEL_LIVE_PATH" ]; then
-            TARGET_DIR="$CPANEL_LIVE_PATH"
-          else
-            TARGET_DIR='/home3/syafiqde/public_html/SaveMore/'
-          fi
-          cat <<EOF > dist/.cpanel.yml
-          ---
-          deployment:
-            tasks:
-              - export DEPLOYPATH=${TARGET_DIR}
-              - /bin/mkdir -p "\$DEPLOYPATH"
-              - /bin/rm -rf "\$DEPLOYPATH/assets"
-              - /bin/cp -R assets index.html .htaccess "\$DEPLOYPATH"
-          EOF
-          cat dist/.cpanel.yml
-
-      - name: Publish built dist/ to deploy-live branch (SHA-256 compatible)
+      - name: Commit updated dist/ directly to main if changed
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          OBJ_FORMAT="$(git rev-parse --show-object-format)"
-          cd dist
-          git init --object-format="${OBJ_FORMAT}"
-          git checkout -b deploy-live
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Deploy live production build from ${GITHUB_SHA::7}"
-          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" deploy-live:deploy-live
+          git add -A dist
+          if git diff --cached --quiet; then
+            echo "dist/ is already up to date on main."
+          else
+            git commit -m "Build production dist/ for cPanel [skip ci]"
+            git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main
+          fi
