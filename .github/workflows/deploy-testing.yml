@@ -37,7 +37,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Verify production build succeeds
+      - name: Verify production build succeeds & log summary
         env:
           VITE_APP_ENV: testing
-        run: npm run build
+        run: |
+          npm run build
+          BUILD_TIME="$(TZ=Asia/Kuala_Lumpur date '+%Y-%m-%d %H:%M:%S MYT')"
+          COMMIT_SHA="$(git rev-parse --short HEAD)"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          {
+            echo "## SaveMore MY — Testing CI Build Log"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Timestamp** | ${BUILD_TIME} |"
+            echo "| **Commit** | \`${COMMIT_SHA}\` — ${COMMIT_MSG} |"
+            echo "| **Deploy Action** | None (local testing only) |"
+            echo ""
+            echo "### Verified Build Output"
+            echo '```text'
+            ls -lh dist dist/assets
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

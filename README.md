@@ -41,3 +41,8 @@ When tested locally on `testing` and ready to release:
    - Keep **Checked-out Branch** set to **`main`**.
    - Click **Pull or Deploy → Update from Remote**, then **Deploy HEAD Commit**.
    - Root `.cpanel.yml` automatically copies `dist/assets/`, `dist/index.html`, and `dist/.htaccess` from `/home3/syafiqde/repositories/SaveMore` straight into `/home3/syafiqde/public_html/SaveMore/`.
+
+### Viewing Deployment Logs
+
+- **cPanel Deploy Log:** Open **cPanel → File Manager** and view `/home3/syafiqde/logs/savemore-deploy.log` (kept outside `public_html` for security). Every deploy appends a Malaysia-time (`MYT`) timestamp, branch, commit hash & message, every copied file, directory listing, and exit status.
+- **GitHub Actions Build Summary:** Open any workflow run in the **Actions** tab on GitHub to view the formatted build log summary, artifact sizes, and `dist/` sync commit.
