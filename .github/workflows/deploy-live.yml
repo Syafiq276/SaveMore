@@ -1,4 +1,4 @@
-name: Deploy Live Production (cPanel)
+name: Deploy Live Production (cPanel Git)
 
 on:
   push:
@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy-live:
-    name: Build & Publish Live for cPanel
+  build-and-publish-live:
+    name: Build & Publish deploy-live for cPanel Git Version Control
     runs-on: ubuntu-latest
     environment: production
 
@@ -73,31 +73,3 @@ jobs:
           git add -A
           git commit -m "Deploy live production build from ${GITHUB_SHA::7}"
           git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" deploy-live:deploy-live
-
-      - name: Check optional cPanel FTP secrets
-        id: check_secrets
-        env:
-          FTP_SERVER: ${{ secrets.FTP_SERVER }}
-          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
-          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-          FTP_SERVER_DIR_LIVE: ${{ secrets.FTP_SERVER_DIR_LIVE }}
-        run: |
-          if [ -n "$FTP_SERVER" ] && [ -n "$FTP_USERNAME" ] && [ -n "$FTP_PASSWORD" ] && [ -n "$FTP_SERVER_DIR_LIVE" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Optional FTP push skipped (cPanel Git Version Control branch deploy-live is already updated)."
-          fi
-
-      - name: Deploy dist/ to cPanel Live directory via FTP (optional)
-        if: steps.check_secrets.outputs.ready == 'true'
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ${{ secrets.FTP_PROTOCOL || 'ftps' }}
-          port: ${{ secrets.FTP_PORT || '21' }}
-          local-dir: ./dist/
-          server-dir: ${{ secrets.FTP_SERVER_DIR_LIVE }}
-          dangerous-clean-slate: false
