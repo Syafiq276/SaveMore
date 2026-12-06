@@ -2,14 +2,33 @@
  * Client-Side Malaysian Bank Statement Parser & Smart Auto-Categorizer
  *
  * Supports:
- * - CSV / TSV exports from Maybank (M2U/MAE), CIMB, Public Bank, RHB, Bank Islam,
- *   Hong Leong, Touch 'n Go eWallet, GXBank, AEON Bank, Wise, and generic CSVs.
- * - Raw copy-pasted text from PDF bank statements.
- * - Direct .pdf upload via zero-dependency browser FlateDecode stream extraction
- *   (falls back cleanly to CSV/Paste guidance for encrypted or scanned PDFs).
+ * - Native PDF parsing via Mozilla PDF.js (lazy-loaded in-browser) with X/Y coordinate
+ *   column detection for Bank Islam (BIMB), Maybank (M2U/MAE), CIMB, Public Bank, RHB,
+ *   Hong Leong, and Touch 'n Go eWallet (including bilingual EN/BM headers & password PDFs).
+ * - CSV / TSV / TXT file uploads & raw copy-pasted statement text.
  *
  * 100% client-side — bank data never leaves the user's browser.
  */
+
+const PDFJS_VERSION = '4.10.38';
+let pdfJsPromise = null;
+
+async function loadPdfJs() {
+  if (!pdfJsPromise) {
+    pdfJsPromise = (async () => {
+      const mod = await import(
+        /* @vite-ignore */
+        `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.min.mjs`
+      );
+      mod.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.worker.min.mjs`;
+      return mod;
+    })().catch((err) => {
+      pdfJsPromise = null;
+      throw err;
+    });
+  }
+  return pdfJsPromise;
+}
 
 const MONTH_NAME_MAP = {
   jan: 1,
@@ -97,6 +116,7 @@ const CATEGORY_RULES = [
       'DOMINO',
       'STARBUCKS',
       'ZUS COFFEE',
+      'ZUS',
       'CHAGEE',
       'TEALIVE',
       'MIXUE',
@@ -130,6 +150,7 @@ const CATEGORY_RULES = [
       'MART',
       'NASI',
       'AYAM',
+      'ROTI',
     ],
   },
   {
@@ -245,13 +266,21 @@ const INCOME_KEYWORDS = [
   'DIVIDEN',
   'HIBAH',
   'PROFIT PAID',
+  'PROFIT DISTRIBUTION',
   'INTEREST',
   'CASHBACK',
   'REBATE',
   'REFUND',
   'CLAIM',
   'REIMBURSEMENT',
+  'IBG CR',
+  'INSTANT CR',
+  'DUITNOW CR',
+  'CREDIT ADVICE',
 ];
+
+const SKIP_DESCRIPTION_REGEX =
+  /^(opening|closing|beginning|ending|brought\s+forward|carried\s+forward|bal\s*b\/f|bal\s*c\/f|baki\s+dibawa|baki\s+akhir|baki\s+awal|total\s+debit|total\s+credit|jumlah\s+debit|jumlah\s+kredit|statement\s+balance)/i;
 
 /**
  * Parses Malaysian bank date formats into `YYYY-MM-DD`, or null if unrecognized.
@@ -269,8 +298,8 @@ export function parseMalaysianDate(raw, fallbackYear = new Date().getFullYear())
     }
   }
 
-  // 2. DD/MM/YYYY or DD-MM-YYYY or DD/MM/YY
-  m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+  // 2. DD/MM/YYYY or DD-MM-YYYY or DD/MM/YY (Bank Islam uses DD/MM/YY & DD/MM/YYYY!)
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
   if (m) {
     let [, d, mo, y] = m;
     if (y.length === 2) y = `20${y}`;
@@ -280,7 +309,7 @@ export function parseMalaysianDate(raw, fallbackYear = new Date().getFullYear())
   }
 
   // 3. DD MMM YYYY or DD MMM YY (English or Bahasa Malaysia months)
-  m = s.match(/^(\d{1,2})\s+([A-Za-z]{3,4})\s+(\d{2,4})/);
+  m = s.match(/^(\d{1,2})[-\s]+([A-Za-z]{3,4})[-\s]+(\d{2,4})/);
   if (m) {
     let [, d, monStr, y] = m;
     const mo = MONTH_NAME_MAP[monStr.toLowerCase()];
@@ -311,9 +340,7 @@ export function parseAmountValue(raw) {
   if (!str || str === '-' || str === '--') return NaN;
 
   const isParenNeg = /^\(.*\)$/.test(str);
-  const cleaned = str
-    .replace(/RM|MYR|\s|,|\(|\)|CR|DR/gi, '')
-    .trim();
+  const cleaned = str.replace(/RM|MYR|\s|,|\(|\)|CR|DR/gi, '').trim();
 
   if (!cleaned || !/^[+-]?\d+(\.\d+)?$/.test(cleaned)) return NaN;
   const num = Number(cleaned);
@@ -325,19 +352,19 @@ export function parseAmountValue(raw) {
  */
 export function detectPaymentMethod(description = '') {
   const upper = String(description).toUpperCase();
-  if (/TNG|TOUCH\s*'?N\s*GO|EWALLET|E-WALLET|DUITNOW QR.*TNG/.test(upper)) {
+  if (/TNG|TOUCH\s*'?N\s*GO|EWALLET|E-WALLET/.test(upper)) {
     return "Touch 'n Go eWallet";
   }
-  if (/DUITNOW|IBG|INSTANT TRANSFER|FUND TRANSFER|QR PAY/.test(upper)) {
+  if (/DUITNOW|IBG|INSTANT TRANSFER|FUND TRANSFER|QR PAY|RENTAS|TRF\b/.test(upper)) {
     return 'DuitNow Transfer';
   }
-  if (/DEBIT|VISA|MASTERCARD|MYDEBIT|POS\b|CARD PURCHASE|CONTACTLESS/.test(upper)) {
+  if (/DEBIT|VISA|MASTERCARD|MYDEBIT|POS\b|CARD PURCHASE|CONTACTLESS|MCC/.test(upper)) {
     return 'Debit Card';
   }
-  if (/FPX|JOMPAY|BILL PAYMENT|AUTODEBIT|STANDING INSTRUCTION/.test(upper)) {
+  if (/FPX|JOMPAY|BILL PAYMENT|AUTODEBIT|STANDING INSTRUCTION|BIMB|GO BY BANK ISLAM/.test(upper)) {
     return 'Online Banking';
   }
-  if (/ATM|CASH WITHDRAWAL|CDM/.test(upper)) {
+  if (/ATM|CASH WITHDRAWAL|CDM|MEPS/.test(upper)) {
     return 'Cash';
   }
   return 'Online Banking';
@@ -369,7 +396,6 @@ export function categorizeTransaction(description = '', flow = 'expense') {
     }
   }
 
-  // Fallback for expense
   return {
     flow: 'expense',
     category: 'personal_lifestyle',
@@ -377,9 +403,6 @@ export function categorizeTransaction(description = '', flow = 'expense') {
   };
 }
 
-/**
- * Splits a single CSV/TSV line respecting quoted commas.
- */
 function splitDelimitedLine(line, delimiter = ',') {
   const cells = [];
   let current = '';
@@ -417,7 +440,6 @@ export function parseCSVStatement(csvText) {
 
   if (lines.length < 2) return [];
 
-  // Detect delimiter from first 15 lines
   const sample = lines.slice(0, 15).join('\n');
   const tabCount = (sample.match(/\t/g) || []).length;
   const semiCount = (sample.match(/;/g) || []).length;
@@ -429,7 +451,6 @@ export function parseCSVStatement(csvText) {
         ? ';'
         : ',';
 
-  // Find header row index (bank CSVs often have 2–8 account metadata rows at top)
   let headerIdx = -1;
   let colMap = {};
 
@@ -437,26 +458,33 @@ export function parseCSVStatement(csvText) {
     const cols = splitDelimitedLine(lines[i], delimiter).map((c) =>
       c.toLowerCase().replace(/[^a-z0-9\s/]/g, '').trim()
     );
-    const dateIdx = cols.findIndex((c) =>
-      /^(date|txn date|trans date|transaction date|tarikh|value date|posting date)$/.test(c) ||
-      c.includes('date')
+    const dateIdx = cols.findIndex(
+      (c) =>
+        /^(date|txn date|trans date|transaction date|tarikh|value date|posting date)$/.test(
+          c
+        ) || c.includes('date') || c.includes('tarikh')
     );
-    const descIdx = cols.findIndex((c) =>
-      /(description|particular|detail|merchant|narrative|reference|remark|butiran|transaction)/.test(c) &&
-      !c.includes('date') &&
-      !c.includes('type')
+    const descIdx = cols.findIndex(
+      (c) =>
+        /(description|particular|detail|merchant|narrative|reference|remark|butiran|transaction)/.test(
+          c
+        ) &&
+        !c.includes('date') &&
+        !c.includes('type')
     );
     const debitIdx = cols.findIndex((c) =>
-      /(debit|withdrawal|money out|outflow|spent|dr\b|keluar)/.test(c)
+      /(debit|withdrawal|money out|outflow|spent|dr\b|keluar|pengeluaran)/.test(c)
     );
     const creditIdx = cols.findIndex((c) =>
-      /(credit|deposit|money in|inflow|received|cr\b|masuk)/.test(c)
+      /(credit|deposit|money in|inflow|received|cr\b|masuk|simpanan)/.test(c)
     );
-    const amountIdx = cols.findIndex((c) =>
-      /(amount|amaun|value|total|rm\b|myr)/.test(c) && !c.includes('balance')
+    const amountIdx = cols.findIndex(
+      (c) =>
+        /(amount|amaun|value|total|rm\b|myr)/.test(c) && !c.includes('balance') && !c.includes('baki')
     );
-    const typeIdx = cols.findIndex((c) =>
-      /^(type|dr\/cr|drcr|dc|flow|direction)$/.test(c) || c === 'transaction type'
+    const typeIdx = cols.findIndex(
+      (c) =>
+        /^(type|dr\/cr|drcr|dc|flow|direction)$/.test(c) || c === 'transaction type'
     );
 
     if (dateIdx !== -1 && (debitIdx !== -1 || creditIdx !== -1 || amountIdx !== -1)) {
@@ -483,10 +511,7 @@ export function parseCSVStatement(csvText) {
       .trim()
       .slice(0, 120);
 
-    // Skip summary/opening/closing balance lines
-    if (/^(opening|closing|beginning|ending)\s+balance/i.test(description)) {
-      continue;
-    }
+    if (SKIP_DESCRIPTION_REGEX.test(description)) continue;
 
     let flow = 'expense';
     let amount = 0;
@@ -497,7 +522,11 @@ export function parseCSVStatement(csvText) {
       const creditVal =
         colMap.creditIdx !== -1 ? parseAmountValue(cells[colMap.creditIdx]) : NaN;
 
-      if (!Number.isNaN(creditVal) && Math.abs(creditVal) > 0 && (Number.isNaN(debitVal) || debitVal === 0)) {
+      if (
+        !Number.isNaN(creditVal) &&
+        Math.abs(creditVal) > 0 &&
+        (Number.isNaN(debitVal) || debitVal === 0)
+      ) {
         flow = 'income';
         amount = Math.abs(creditVal);
       } else if (!Number.isNaN(debitVal) && Math.abs(debitVal) > 0) {
@@ -550,14 +579,21 @@ export function parseCSVStatement(csvText) {
   return transactions;
 }
 
+const DATE_START_REGEX =
+  /^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/.]\d{1,2}(?:[-/.]\d{2,4})?|\d{1,2}[-\s]+(?:Jan|Feb|Mar|Mac|Apr|May|Mei|Jun|Jul|Aug|Ogs|Sep|Sept|Oct|Okt|Nov|Dec|Dis)[-\s]+\d{2,4})\b/i;
+
+const MONEY_PATTERN =
+  '([+-]?\\s*(?:RM|MYR)?\\s*\\d{1,3}(?:,\\d{3})*\\.\\d{2}\\s*(?:CR|DR)?|[+-]\\s*(?:RM|MYR)?\\s*\\d+\\.\\d{2})';
+
 /**
- * Parses pasted plain text or extracted PDF text from Malaysian bank statements.
+ * Parses pasted plain text from Malaysian bank statements (including Bank Islam,
+ * Maybank, CIMB, Public Bank, RHB, TnG).
+ * Also infers Debit vs Credit via running balance deltas when 2 numbers appear on a row!
  */
 export function parseTextStatement(rawText) {
   const text = String(rawText || '');
   if (!text.trim()) return [];
 
-  // Attempt to detect statement year from header (e.g. "Statement Date: 31/12/2026" or "Dec 2026")
   const yearMatch = text.match(/\b(202\d)\b/);
   const fallbackYear = yearMatch ? Number(yearMatch[1]) : new Date().getFullYear();
 
@@ -566,62 +602,99 @@ export function parseTextStatement(rawText) {
     .map((l) => l.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
 
-  const dateStartRegex =
-    /^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?|\d{1,2}\s+(?:Jan|Feb|Mar|Mac|Apr|May|Mei|Jun|Jul|Aug|Ogs|Sep|Sept|Oct|Okt|Nov|Dec|Dis)\s+\d{2,4})\b/i;
-
+  const hasMoneyRegex = new RegExp(MONEY_PATTERN, 'i');
   const transactions = [];
+  let prevRunningBalance = null;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const dm = line.match(dateStartRegex);
+    const dm = line.match(DATE_START_REGEX);
     if (!dm) continue;
 
     const isoDate = parseMalaysianDate(dm[1], fallbackYear);
     if (!isoDate) continue;
 
-    // Combine with next line if current line doesn't contain a decimal currency figure yet
     let combined = line.slice(dm[0].length).trim();
-    const moneyPattern =
-      '([+-]?\\s*(?:RM|MYR)?\\s*\\d{1,3}(?:,\\d{3})*\\.\\d{2}\\s*(?:CR|DR)?|[+-]\\s*(?:RM|MYR)?\\s*\\d+\\.\\d{2})';
-    const hasMoneyRegex = new RegExp(moneyPattern, 'i');
-    const moneyRegex = new RegExp(moneyPattern, 'gi');
 
-    if (!hasMoneyRegex.test(combined) && i + 1 < lines.length && !dateStartRegex.test(lines[i + 1])) {
+    // Capture continuation lines (Bank Islam often puts transaction details across 2-3 lines!)
+    while (
+      !hasMoneyRegex.test(combined) &&
+      i + 1 < lines.length &&
+      !DATE_START_REGEX.test(lines[i + 1])
+    ) {
       combined = `${combined} ${lines[i + 1]}`.trim();
       i += 1;
     }
 
+    const moneyRegex = new RegExp(MONEY_PATTERN, 'gi');
     const amountsFound = [...combined.matchAll(moneyRegex)].map((m) => m[0].trim());
     if (amountsFound.length === 0) continue;
 
-    // When a statement line ends with `[TransactionAmount] [RunningBalance]`,
-    // the FIRST amount is the transaction amount and the LAST is the running balance!
+    let description = combined
+      .replace(new RegExp(MONEY_PATTERN, 'gi'), ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Append next non-date, non-money continuation line to enrich merchant description
+    if (
+      i + 1 < lines.length &&
+      !DATE_START_REGEX.test(lines[i + 1]) &&
+      !hasMoneyRegex.test(lines[i + 1]) &&
+      !/^(page|muka|date|tarikh|statement|penyata|account|akaun)/i.test(lines[i + 1])
+    ) {
+      description = `${description} ${lines[i + 1]}`.trim();
+      i += 1;
+    }
+
+    if (!description) description = 'Bank Statement Entry';
+
+    // Capture opening/brought forward balance to help detect CR vs DR via balance delta!
+    if (SKIP_DESCRIPTION_REGEX.test(description)) {
+      const bal = parseAmountValue(amountsFound[amountsFound.length - 1]);
+      if (!Number.isNaN(bal)) prevRunningBalance = bal;
+      continue;
+    }
+
     const txAmountStr = amountsFound[0];
     const parsedNum = parseAmountValue(txAmountStr);
     if (Number.isNaN(parsedNum) || parsedNum === 0) continue;
 
-    // Clean description by stripping out currency amounts
-    let description = combined
-      .replace(moneyRegex, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!description) description = 'Bank Statement Entry';
-    if (/^(opening|closing|beginning|ending)\s+balance/i.test(description)) {
-      continue;
-    }
+    const maybeBalance =
+      amountsFound.length >= 2
+        ? parseAmountValue(amountsFound[amountsFound.length - 1])
+        : NaN;
 
     const upperAmt = txAmountStr.toUpperCase();
     const upperDesc = description.toUpperCase();
-    const isCredit =
-      upperAmt.includes('CR') ||
-      upperAmt.startsWith('+') ||
-      (!upperAmt.includes('DR') &&
-        !upperAmt.startsWith('-') &&
-        INCOME_KEYWORDS.some((kw) => upperDesc.includes(kw)));
 
-    const flow = isCredit ? 'income' : 'expense';
+    let flow = 'expense';
+    if (upperAmt.includes('CR') || upperAmt.startsWith('+')) {
+      flow = 'income';
+    } else if (upperAmt.includes('DR') || upperAmt.startsWith('-')) {
+      flow = 'expense';
+    } else if (
+      prevRunningBalance !== null &&
+      !Number.isNaN(maybeBalance)
+    ) {
+      // Bank Islam / Maybank balance-delta inference:
+      // If balance went UP by ~amount -> Income (Credit), if DOWN -> Expense (Debit)!
+      const delta = maybeBalance - prevRunningBalance;
+      if (Math.abs(delta - Math.abs(parsedNum)) < 0.05) {
+        flow = 'income';
+      } else if (Math.abs(delta + Math.abs(parsedNum)) < 0.05) {
+        flow = 'expense';
+      } else if (INCOME_KEYWORDS.some((kw) => upperDesc.includes(kw))) {
+        flow = 'income';
+      }
+    } else if (INCOME_KEYWORDS.some((kw) => upperDesc.includes(kw))) {
+      flow = 'income';
+    }
+
+    if (!Number.isNaN(maybeBalance)) {
+      prevRunningBalance = maybeBalance;
+    }
+
     const classified = categorizeTransaction(description, flow);
-
     transactions.push({
       id: `imp-txt-${i}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       date: isoDate,
@@ -638,126 +711,350 @@ export function parseTextStatement(rawText) {
 }
 
 /**
- * Decodes PDF literal strings inside `( ... )` handling escaped characters.
+ * Coordinate-aware PDF table parser using PDF.js text items (`{ str, x, y }`).
+ * Handles Bank Islam (BIMB), Maybank, CIMB, Public Bank, RHB, and Hong Leong layouts
+ * by detecting exact X coordinates of Debit/Money Out, Credit/Money In, and Balance columns!
  */
-function decodePdfLiteral(str) {
-  return str
-    .replace(/\\n/g, '\n')
-    .replace(/\\r/g, ' ')
-    .replace(/\\t/g, ' ')
-    .replace(/\\\(/g, '(')
-    .replace(/\\\)/g, ')')
-    .replace(/\\\\/g, '\\');
-}
+export function parsePositionedPdfRows(pages = []) {
+  const allRows = [];
+  let detectedYear = new Date().getFullYear();
 
-/**
- * Extracts text tokens from a raw PDF content stream (`BT ... Tj / TJ ... ET`).
- */
-function extractTextFromPdfStream(streamText) {
-  const outputLines = [];
-  const blocks = streamText.match(/BT[\s\S]*?ET/g) || [];
-  for (const block of blocks) {
-    let line = '';
-    // Match both `(text) Tj` and `[(a) -20 (b)] TJ`
-    const tokens = block.match(/\((?:\\.|[^\\()])*\)\s*Tj|\[[\s\S]*?\]\s*TJ|T[dD*]/g) || [];
-    for (const tok of tokens) {
-      if (tok === 'T*' || tok === 'Td' || tok === 'TD') {
-        if (line.trim()) {
-          outputLines.push(line.trim());
-          line = '';
-        }
-      } else if (tok.endsWith('Tj')) {
-        const inner = tok.slice(1, tok.lastIndexOf(')'));
-        line += decodePdfLiteral(inner);
-      } else if (tok.endsWith('TJ')) {
-        const parts = tok.match(/\((?:\\.|[^\\()])*\)/g) || [];
-        for (const p of parts) {
-          line += decodePdfLiteral(p.slice(1, -1));
-        }
-        line += ' ';
+  for (const pageItems of pages) {
+    // Group items into horizontal rows by rounded Y (tolerance ~3.5pt)
+    const rowBuckets = [];
+    for (const rawItem of pageItems) {
+      const str = String(rawItem.str || '').trim();
+      if (!str) continue;
+      const x = Number(rawItem.x) || 0;
+      const y = Number(rawItem.y) || 0;
+
+      const ym = str.match(/\b(202\d)\b/);
+      if (ym) detectedYear = Number(ym[1]);
+
+      let bucket = rowBuckets.find((b) => Math.abs(b.y - y) <= 3.5);
+      if (!bucket) {
+        bucket = { y, items: [] };
+        rowBuckets.push(bucket);
       }
+      bucket.items.push({ str, x, y });
     }
-    if (line.trim()) outputLines.push(line.trim());
-  }
-  return outputLines.join('\n');
-}
 
-/**
- * Decompresses zlib/deflate bytes using the native browser DecompressionStream API.
- */
-async function inflateBytes(uint8) {
-  if (typeof DecompressionStream === 'undefined') return null;
-  for (const fmt of ['deflate', 'deflate-raw']) {
-    try {
-      const ds = new DecompressionStream(fmt);
-      const writer = ds.writable.getWriter();
-      writer.write(uint8);
-      writer.close();
-      const reader = ds.readable.getReader();
-      const chunks = [];
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-      }
-      const totalLen = chunks.reduce((s, c) => s + c.length, 0);
-      const out = new Uint8Array(totalLen);
-      let offset = 0;
-      for (const c of chunks) {
-        out.set(c, offset);
-        offset += c.length;
-      }
-      return new TextDecoder('latin1').decode(out);
-    } catch {
-      // Try next deflate format
+    // PDF Y increases upward, so sort rows top-to-bottom (descending Y), items left-to-right (ascending X)
+    rowBuckets.sort((a, b) => b.y - a.y);
+    for (const b of rowBuckets) {
+      b.items.sort((a, c) => a.x - c.x);
+      allRows.push(b.items);
     }
   }
-  return null;
+
+  // Detect X column centers for Debit/Money Out, Credit/Money In, and Balance (EN + BM)
+  let debitColX = null;
+  let creditColX = null;
+  let balanceColX = null;
+
+  for (const row of allRows.slice(0, 60)) {
+    const joined = row.map((it) => it.str).join(' ').toLowerCase();
+    const looksLikeHeader =
+      /(date|tarikh)/.test(joined) &&
+      /(debit|money out|withdrawal|keluar|credit|money in|deposit|masuk|balance|baki)/.test(
+        joined
+      );
+    if (!looksLikeHeader) continue;
+
+    for (const it of row) {
+      const lower = it.str.toLowerCase();
+      if (
+        debitColX === null &&
+        /(debit|money out|withdrawal|out\b|keluar|pengeluaran)/.test(lower)
+      ) {
+        debitColX = it.x;
+      } else if (
+        creditColX === null &&
+        /(credit|money in|deposit|in\b|masuk|simpanan)/.test(lower)
+      ) {
+        creditColX = it.x;
+      } else if (
+        balanceColX === null &&
+        /(balance|baki)/.test(lower)
+      ) {
+        balanceColX = it.x;
+      }
+    }
+    if (debitColX !== null || creditColX !== null) break;
+  }
+
+  const singleMoneyRegex = /^[+-]?\s*(?:RM|MYR)?\s*\d{1,3}(?:,\d{3})*\.\d{2}\s*(?:CR|DR)?$/i;
+  const transactions = [];
+  let prevRunningBalance = null;
+  let activeTx = null;
+
+  const flushActive = () => {
+    if (!activeTx) return;
+    const desc = activeTx.descParts.join(' ').replace(/\s+/g, ' ').trim();
+    if (!SKIP_DESCRIPTION_REGEX.test(desc) && activeTx.amount > 0) {
+      const classified = categorizeTransaction(
+        desc || 'Bank Statement Entry',
+        activeTx.flow
+      );
+      transactions.push({
+        id: `imp-pdf-${transactions.length}-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`,
+        date: activeTx.date,
+        description: (desc || 'Bank Statement Entry').slice(0, 120),
+        amount: Math.round(activeTx.amount * 100) / 100,
+        flow: classified.flow,
+        category: classified.category,
+        paymentMethod: classified.paymentMethod,
+        selected: true,
+      });
+    }
+    activeTx = null;
+  };
+
+  for (const row of allRows) {
+    const firstStr = row[0]?.str || '';
+    const dateMatch = firstStr.match(DATE_START_REGEX);
+    const isoDate = dateMatch ? parseMalaysianDate(dateMatch[1], detectedYear) : null;
+
+    // Collect numeric currency tokens with their X coordinates on this row
+    const moneyTokens = [];
+    const textTokens = [];
+
+    for (let idx = 0; idx < row.length; idx++) {
+      const it = row[idx];
+      if (idx === 0 && isoDate) {
+        const remainder = it.str.slice(dateMatch[0].length).trim();
+        if (remainder) textTokens.push(remainder);
+        continue;
+      }
+      if (singleMoneyRegex.test(it.str)) {
+        const val = parseAmountValue(it.str);
+        if (!Number.isNaN(val)) {
+          moneyTokens.push({ str: it.str, x: it.x, val });
+          continue;
+        }
+      }
+      textTokens.push(it.str);
+    }
+
+    const rowText = textTokens.join(' ').replace(/\s+/g, ' ').trim();
+
+    if (isoDate) {
+      flushActive();
+
+      if (SKIP_DESCRIPTION_REGEX.test(rowText)) {
+        if (moneyTokens.length > 0) {
+          prevRunningBalance = moneyTokens[moneyTokens.length - 1].val;
+        }
+        continue;
+      }
+
+      activeTx = {
+        date: isoDate,
+        descParts: rowText ? [rowText] : [],
+        amount: 0,
+        flow: 'expense',
+        moneyTokens: [...moneyTokens],
+      };
+
+      assignRowAmounts(activeTx, {
+        debitColX,
+        creditColX,
+        balanceColX,
+        prevRunningBalance,
+      });
+      if (activeTx.runningBalance !== null) {
+        prevRunningBalance = activeTx.runningBalance;
+      }
+    } else if (activeTx) {
+      // Continuation line of Bank Islam / Maybank multi-line transaction
+      if (
+        /^(page\s+\d|muka\s+surat|statement\s+of|penyata\s+akaun|bank\s+islam|malayan\s+banking|date\s+description|tarikh\s+butiran|total\s+|jumlah\s+|note:|nota:|protected\s+by\s+pidm|dilindungi\s+oleh\s+pidm)/i.test(
+          rowText
+        )
+      ) {
+        flushActive();
+        continue;
+      }
+
+      if (rowText) activeTx.descParts.push(rowText);
+
+      // Some Bank Islam rows put the amount on the 2nd line of a transaction!
+      if (activeTx.amount === 0 && moneyTokens.length > 0) {
+        activeTx.moneyTokens.push(...moneyTokens);
+        assignRowAmounts(activeTx, {
+          debitColX,
+          creditColX,
+          balanceColX,
+          prevRunningBalance,
+        });
+        if (activeTx.runningBalance !== null) {
+          prevRunningBalance = activeTx.runningBalance;
+        }
+      }
+    }
+  }
+
+  flushActive();
+  return transactions;
+}
+
+function assignRowAmounts(
+  tx,
+  { debitColX, creditColX, balanceColX, prevRunningBalance }
+) {
+  tx.runningBalance = null;
+  const tokens = tx.moneyTokens || [];
+  if (tokens.length === 0) return;
+
+  // Separate balance token (rightmost column) from transaction amount token
+  let balanceTok = null;
+  let amountCandidates = tokens;
+
+  if (tokens.length >= 2) {
+    balanceTok = tokens[tokens.length - 1];
+    tx.runningBalance = balanceTok.val;
+    amountCandidates = tokens.slice(0, -1);
+  } else if (
+    balanceColX !== null &&
+    Math.abs(tokens[0].x - balanceColX) < 35 &&
+    debitColX !== null &&
+    Math.abs(tokens[0].x - debitColX) > 40 &&
+    creditColX !== null &&
+    Math.abs(tokens[0].x - creditColX) > 40
+  ) {
+    // Only a balance number on this line (e.g. B/F row)
+    tx.runningBalance = tokens[0].val;
+    return;
+  }
+
+  const chosen = amountCandidates[0];
+  if (!chosen || chosen.val === 0) return;
+
+  tx.amount = Math.abs(chosen.val);
+  const upperStr = chosen.str.toUpperCase();
+  const upperDesc = tx.descParts.join(' ').toUpperCase();
+
+  // Priority 1: Explicit CR/DR or +/- marker
+  if (upperStr.includes('CR') || upperStr.startsWith('+')) {
+    tx.flow = 'income';
+    return;
+  }
+  if (upperStr.includes('DR') || upperStr.startsWith('-')) {
+    tx.flow = 'expense';
+    return;
+  }
+
+  // Priority 2: Running balance delta (100% mathematically exact on Bank Islam statements!)
+  if (prevRunningBalance !== null && tx.runningBalance !== null) {
+    const delta = tx.runningBalance - prevRunningBalance;
+    if (Math.abs(delta - tx.amount) < 0.05) {
+      tx.flow = 'income';
+      return;
+    }
+    if (Math.abs(delta + tx.amount) < 0.05) {
+      tx.flow = 'expense';
+      return;
+    }
+  }
+
+  // Priority 3: X-coordinate proximity to Debit (Money Out) vs Credit (Money In) column headers
+  if (debitColX !== null && creditColX !== null) {
+    const distDebit = Math.abs(chosen.x - debitColX);
+    const distCredit = Math.abs(chosen.x - creditColX);
+    tx.flow = distCredit < distDebit ? 'income' : 'expense';
+    return;
+  }
+
+  // Priority 4: Keyword heuristic
+  tx.flow = INCOME_KEYWORDS.some((kw) => upperDesc.includes(kw))
+    ? 'income'
+    : 'expense';
 }
 
 /**
- * Zero-dependency client-side PDF text extractor for standard text-based bank statements.
+ * Extracts and parses transactions from a real PDF File using Mozilla PDF.js.
+ * Returns `{ transactions, rawText, pageCount }`.
+ * Throws an Error with `code = 'PASSWORD_REQUIRED'` if the PDF is password-protected.
  */
-export async function extractTextFromPDFFile(file) {
+export async function parsePDFStatementFile(file, existingExpenses = [], password = '') {
+  const pdfjsLib = await loadPdfJs();
   const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  const latin1 = new TextDecoder('latin1').decode(bytes);
 
-  const chunks = [];
+  let pdfDoc;
+  try {
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(buffer),
+      password: password || undefined,
+    });
+    pdfDoc = await loadingTask.promise;
+  } catch (err) {
+    if (
+      err?.name === 'PasswordException' ||
+      String(err?.message || '').toLowerCase().includes('password')
+    ) {
+      const pwErr = new Error(
+        password
+          ? 'Incorrect PDF password. Please try again (often your IC/NRIC or DDMMYYYY DOB).'
+          : 'This bank statement PDF is password-protected. Enter the PDF password below to unlock it locally in your browser.'
+      );
+      pwErr.code = 'PASSWORD_REQUIRED';
+      throw pwErr;
+    }
+    throw err;
+  }
 
-  // Check uncompressed BT..ET blocks directly
-  const directText = extractTextFromPdfStream(latin1);
-  if (directText.trim()) chunks.push(directText);
+  const pages = [];
+  const rawLines = [];
 
-  // Locate `stream ... endstream` segments and inflate FlateDecode streams
-  let searchPos = 0;
-  while (searchPos < latin1.length) {
-    const sIdx = latin1.indexOf('stream', searchPos);
-    if (sIdx === -1) break;
-    let start = sIdx + 6;
-    if (latin1[start] === '\r' && latin1[start + 1] === '\n') start += 2;
-    else if (latin1[start] === '\n') start += 1;
+  for (let p = 1; p <= pdfDoc.numPages; p++) {
+    const page = await pdfDoc.getPage(p);
+    const content = await page.getTextContent();
+    const items = (content.items || [])
+      .filter((it) => typeof it.str === 'string' && it.str.trim().length > 0)
+      .map((it) => ({
+        str: it.str,
+        x: it.transform?.[4] ?? 0,
+        y: it.transform?.[5] ?? 0,
+      }));
+    pages.push(items);
 
-    const eIdx = latin1.indexOf('endstream', start);
-    if (eIdx === -1) break;
-    searchPos = eIdx + 9;
-
-    const slice = bytes.subarray(start, eIdx);
-    if (slice.length < 8 || slice.length > 4_000_000) continue;
-
-    const inflated = await inflateBytes(slice);
-    if (inflated && inflated.includes('BT')) {
-      const extracted = extractTextFromPdfStream(inflated);
-      if (extracted.trim()) chunks.push(extracted);
+    // Also assemble readable text lines as fallback & debug preview
+    const byY = [];
+    for (const it of items) {
+      let row = byY.find((r) => Math.abs(r.y - it.y) <= 3.5);
+      if (!row) {
+        row = { y: it.y, items: [] };
+        byY.push(row);
+      }
+      row.items.push(it);
+    }
+    byY.sort((a, b) => b.y - a.y);
+    for (const r of byY) {
+      r.items.sort((a, b) => a.x - b.x);
+      rawLines.push(r.items.map((x) => x.str).join(' '));
     }
   }
 
-  return chunks.join('\n');
+  const rawText = rawLines.join('\n');
+
+  // Prefer coordinate-aware table parser first; fall back to text parser if needed
+  let parsed = parsePositionedPdfRows(pages);
+  if (parsed.length === 0 && rawText.trim()) {
+    parsed = parseTextStatement(rawText);
+  }
+
+  return {
+    transactions: markPotentialDuplicates(parsed, existingExpenses),
+    rawText,
+    pageCount: pdfDoc.numPages,
+  };
 }
 
 /**
  * Marks transactions that appear to already exist in the user's expense log
- * (same date + exact amount + overlapping description) so users don't double-import.
+ * so users never double-import the same statement.
  */
 export function markPotentialDuplicates(parsedList = [], existingExpenses = []) {
   return parsedList.map((tx) => {

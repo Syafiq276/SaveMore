@@ -9,6 +9,8 @@ import {
   X,
   ArrowDownLeft,
   ArrowUpRight,
+  Lock,
+  Eye,
 } from 'lucide-react';
 import {
   LIVING_CATEGORIES,
@@ -16,8 +18,8 @@ import {
   SAVINGS_CATEGORIES,
 } from '../data/defaults.js';
 import {
-  extractTextFromPDFFile,
   parseBankStatementAuto,
+  parsePDFStatementFile,
 } from '../utils/statementParser.js';
 import { formatRM, formatShortDate } from '../utils/formatters.js';
 
@@ -36,12 +38,18 @@ export default function BankStatementImporter({
 }) {
   const fileRef = useRef(null);
   const [isOpen, setIsOpen] = useState(false);
-  const [inputTab, setInputTab] = useState('upload'); // 'upload' | 'paste'
+  const [inputTab, setInputTab] = useState('upload');
   const [pastedText, setPastedText] = useState('');
   const [parsedRows, setParsedRows] = useState([]);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Password-protected PDF support (common for Bank Islam / Maybank / CIMB)
+  const [pendingPdfFile, setPendingPdfFile] = useState(null);
+  const [pdfPassword, setPdfPassword] = useState('');
+  const [extractedPreview, setExtractedPreview] = useState('');
+  const [showExtracted, setShowExtracted] = useState(false);
 
   const summary = useMemo(() => {
     let selectedExpensesCount = 0;
@@ -76,7 +84,7 @@ export default function BankStatementImporter({
     setParsedRows(results);
     if (results.length === 0) {
       setErrorMessage(
-        `No transactions detected from ${sourceLabel}. For scanned/encrypted PDFs, export as CSV from online banking (Maybank/CIMB/RHB/TnG) or copy-paste rows into the Paste Text tab.`
+        `No transactions detected from ${sourceLabel}. Check the date & amount format or paste the extracted lines in the Paste Statement Text tab.`
       );
       setStatusMessage('');
     } else {
@@ -86,36 +94,77 @@ export default function BankStatementImporter({
     }
   };
 
-  const handleFileUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
-
+  const processPdfFile = async (file, password = '') => {
     setBusy(true);
     setErrorMessage('');
     setStatusMessage('');
 
     try {
-      const lowerName = file.name.toLowerCase();
-      if (lowerName.endsWith('.pdf')) {
-        const extracted = await extractTextFromPDFFile(file);
-        if (!extracted.trim()) {
-          setParsedRows([]);
-          setErrorMessage(
-            `"${file.name}" appears to be a scanned/encrypted PDF or uses custom bank font encoding. Please open the PDF, copy the transaction lines (Ctrl+A → Ctrl+C), and paste them into the "Paste Statement Text" tab — or upload a CSV export from online banking.`
-          );
-        } else {
-          runParse(extracted, file.name);
-        }
+      const { transactions, rawText, pageCount } = await parsePDFStatementFile(
+        file,
+        existingExpenses,
+        password
+      );
+      setPendingPdfFile(null);
+      setPdfPassword('');
+      setExtractedPreview(rawText);
+      setParsedRows(transactions);
+
+      if (transactions.length === 0) {
+        setErrorMessage(
+          `Read ${pageCount} PDF page(s) from "${file.name}" but could not match transaction rows automatically. Click "View Extracted Text" below to inspect or copy it into the Paste tab.`
+        );
       } else {
-        const text = await file.text();
-        runParse(text, file.name);
+        setStatusMessage(
+          `Parsed ${transactions.length} transactions across ${pageCount} PDF page(s) from "${file.name}". Review & adjust slots below before importing.`
+        );
       }
+    } catch (err) {
+      if (err?.code === 'PASSWORD_REQUIRED') {
+        setPendingPdfFile(file);
+        setErrorMessage(err.message);
+      } else {
+        setErrorMessage(
+          err?.message ||
+            `Could not parse "${file.name}". Try exporting as CSV or copy-pasting the text into the Paste Statement Text tab.`
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+
+    setPendingPdfFile(null);
+    setPdfPassword('');
+    setExtractedPreview('');
+    setShowExtracted(false);
+
+    const lowerName = file.name.toLowerCase();
+    if (lowerName.endsWith('.pdf')) {
+      await processPdfFile(file, '');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const text = await file.text();
+      runParse(text, file.name);
     } catch (err) {
       setErrorMessage(err?.message || 'Could not read the uploaded statement file.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleUnlockPdf = async (e) => {
+    e.preventDefault();
+    if (!pendingPdfFile || !pdfPassword) return;
+    await processPdfFile(pendingPdfFile, pdfPassword);
   };
 
   const handleRowChange = (id, patch) => {
@@ -165,6 +214,8 @@ export default function BankStatementImporter({
     setParsedRows([]);
     setPastedText('');
     setStatusMessage('');
+    setExtractedPreview('');
+    setShowExtracted(false);
     setIsOpen(false);
   };
 
@@ -181,8 +232,8 @@ export default function BankStatementImporter({
               Smart Bank Statement Importer (MY Banks &amp; eWallets)
             </h2>
             <p className="text-xs text-slate-400">
-              Upload CSV / PDF or paste statement text — auto-sorts Incomes,
-              Living Spendings &amp; Savings locally in your browser
+              Upload Bank Islam / Maybank / CIMB / RHB PDF or CSV, or paste text
+              — auto-sorts Incomes, Spendings &amp; Savings locally
             </p>
           </div>
         </div>
@@ -219,7 +270,7 @@ export default function BankStatementImporter({
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                Upload CSV / PDF / TXT
+                Upload PDF / CSV / TXT
               </button>
               <button
                 type="button"
@@ -235,17 +286,29 @@ export default function BankStatementImporter({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setInputTab('paste');
-                setPastedText(DEMO_STATEMENT_CSV);
-                runParse(DEMO_STATEMENT_CSV, 'Sample Malaysian Bank Statement');
-              }}
-              className="text-xs font-semibold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
-            >
-              Try Sample MY Bank CSV
-            </button>
+            <div className="flex items-center gap-3">
+              {extractedPreview && (
+                <button
+                  type="button"
+                  onClick={() => setShowExtracted((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  {showExtracted ? 'Hide Extracted Text' : 'View Extracted Text'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setInputTab('paste');
+                  setPastedText(DEMO_STATEMENT_CSV);
+                  runParse(DEMO_STATEMENT_CSV, 'Sample Malaysian Bank Statement');
+                }}
+                className="text-xs font-semibold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
+              >
+                Try Sample MY Bank CSV
+              </button>
+            </div>
           </div>
 
           {inputTab === 'upload' ? (
@@ -256,7 +319,7 @@ export default function BankStatementImporter({
               <input
                 ref={fileRef}
                 type="file"
-                accept=".csv,.tsv,.txt,.pdf"
+                accept=".pdf,.csv,.tsv,.txt"
                 onChange={handleFileUpload}
                 className="hidden"
               />
@@ -265,20 +328,20 @@ export default function BankStatementImporter({
               </div>
               <p className="text-sm font-bold text-slate-900">
                 {busy
-                  ? 'Reading and parsing statement...'
-                  : 'Click to select Maybank, CIMB, Public Bank, RHB, Bank Islam, or TnG file'}
+                  ? 'Parsing statement with PDF.js...'
+                  : 'Click to upload Bank Islam, Maybank, CIMB, Public Bank, RHB, or TnG e-Statement'}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                Accepts <strong>.CSV</strong> (recommended), <strong>.TXT</strong>
-                , or text-based <strong>.PDF</strong> • 100% private (parsed on
-                your device, never uploaded to any server)
+                Supports native <strong>.PDF</strong> (including password-protected
+                e-Statements), <strong>.CSV</strong> &amp; <strong>.TXT</strong> •
+                100% private in your browser
               </p>
             </div>
           ) : (
             <div className="space-y-3">
               <textarea
                 rows={6}
-                placeholder={`Paste CSV or copied lines from your Maybank/CIMB/TnG PDF statement here...\nExample:\n05/12/2026 PETRONAS SETEL RON95 45.00 DR\n06/12/2026 SALARY PAYROLL CREDIT 2,850.00 CR`}
+                placeholder={`Paste CSV or copied lines from your Bank Islam/Maybank/CIMB/TnG PDF statement here...\nExample:\n05/12/2026 PETRONAS SETEL RON95 45.00 DR\n06/12/2026 SALARY PAYROLL CREDIT 2,850.00 CR`}
                 value={pastedText}
                 onChange={(e) => setPastedText(e.target.value)}
                 className="w-full p-3.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-slate-900 text-xs font-mono outline-none"
@@ -296,6 +359,34 @@ export default function BankStatementImporter({
             </div>
           )}
 
+          {/* Password Prompt for Password-Protected Bank PDFs */}
+          {pendingPdfFile && (
+            <form
+              onSubmit={handleUnlockPdf}
+              className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center gap-3"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-950 shrink-0">
+                <Lock className="w-4 h-4 text-amber-600" />
+                Unlock &ldquo;{pendingPdfFile.name}&rdquo;:
+              </div>
+              <input
+                type="password"
+                placeholder="Enter PDF password (e.g. IC / DDMMYYYY)"
+                value={pdfPassword}
+                onChange={(e) => setPdfPassword(e.target.value)}
+                autoFocus
+                className="flex-1 px-3 py-2 rounded-lg border border-amber-300 bg-white text-xs outline-none focus:border-slate-900"
+              />
+              <button
+                type="submit"
+                disabled={busy || !pdfPassword}
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-bold transition cursor-pointer shrink-0"
+              >
+                {busy ? 'Unlocking...' : 'Unlock & Parse'}
+              </button>
+            </form>
+          )}
+
           {/* Feedback Alerts */}
           {errorMessage && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
@@ -311,10 +402,31 @@ export default function BankStatementImporter({
             </div>
           )}
 
+          {/* Optional Extracted Text Debug Viewer */}
+          {showExtracted && extractedPreview && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                <span>Raw text extracted from PDF:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInputTab('paste');
+                    setPastedText(extractedPreview);
+                  }}
+                  className="text-sky-700 hover:underline cursor-pointer"
+                >
+                  Copy to Paste Editor
+                </button>
+              </div>
+              <pre className="p-3 rounded-xl bg-slate-950 text-slate-200 text-[11px] font-mono max-h-48 overflow-auto whitespace-pre-wrap">
+                {extractedPreview}
+              </pre>
+            </div>
+          )}
+
           {/* Parsed Transactions Preview & Slot Assignment Table */}
           {parsedRows.length > 0 && (
             <div className="space-y-4">
-              {/* Parsed Summary Bar */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-slate-900 text-white flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-slate-300">
@@ -344,7 +456,6 @@ export default function BankStatementImporter({
                 </div>
               </div>
 
-              {/* Editable Review Table */}
               <div className="overflow-x-auto max-h-80 overflow-y-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="sticky top-0 bg-slate-100 z-10 border-b border-slate-200">
