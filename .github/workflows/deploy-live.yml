@@ -20,8 +20,11 @@ jobs:
     environment: production
 
     steps:
-      - name: Checkout main branch
-        uses: actions/checkout@v4
+      - name: Checkout main branch (SHA-256 compatible)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --depth=1 --branch "${GITHUB_REF_NAME}" "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -57,12 +60,13 @@ jobs:
           EOF
           cat dist/.cpanel.yml
 
-      - name: Publish built dist/ to deploy-live branch (for cPanel Git Version Control)
+      - name: Publish built dist/ to deploy-live branch (SHA-256 compatible)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          OBJ_FORMAT="$(git rev-parse --show-object-format)"
           cd dist
-          git init
+          git init --object-format="${OBJ_FORMAT}"
           git checkout -b deploy-live
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
