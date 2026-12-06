@@ -48,7 +48,7 @@ export default function ExpenseLogTab({
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Dynamic month dropdown list
+  // Dynamic month dropdown list (covers both expenses and bank-in income logs)
   const availableMonths = useMemo(() => {
     const months = new Set([currentMonth]);
     for (const exp of expenses) {
@@ -56,8 +56,13 @@ export default function ExpenseLogTab({
         months.add(exp.date.slice(0, 7));
       }
     }
+    for (const inc of incomeLogs) {
+      if (inc.date && inc.date.length >= 7) {
+        months.add(inc.date.slice(0, 7));
+      }
+    }
     return Array.from(months).sort((a, b) => b.localeCompare(a));
-  }, [expenses, currentMonth]);
+  }, [expenses, incomeLogs, currentMonth]);
 
   // Filtered and sorted transactions
   const filteredExpenses = useMemo(() => {
@@ -155,12 +160,34 @@ export default function ExpenseLogTab({
     setFormError('');
   };
 
+  const handleImportAndFocus = (payload) => {
+    onImportParsedStatement(payload);
+    const allImported = [
+      ...(payload?.expenses || []),
+      ...(payload?.incomes || []),
+    ];
+    const importedMonths = Array.from(
+      new Set(
+        allImported
+          .map((item) => item.date?.slice(0, 7))
+          .filter((m) => m && m.length === 7)
+      )
+    );
+    if (importedMonths.length === 1) {
+      setMonthFilter(importedMonths[0]);
+    } else if (importedMonths.length > 1) {
+      setMonthFilter('all');
+    }
+    setCategoryFilter('all');
+    setSearchQuery('');
+  };
+
   return (
     <div className="space-y-6">
       {/* Smart Bank Statement Upload & Auto-Parser */}
       <BankStatementImporter
         existingExpenses={expenses}
-        onImportParsed={onImportParsedStatement}
+        onImportParsed={handleImportAndFocus}
       />
 
       {/* Quick-Add Expense Form */}

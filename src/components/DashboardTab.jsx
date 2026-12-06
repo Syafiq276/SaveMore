@@ -64,15 +64,20 @@ export default function DashboardTab({
   payroll,
   budgets,
   expenses,
+  incomeLogs = [],
+  dashboardMonth,
+  onDashboardMonthChange,
   savingsGoal,
   onSavingsGoalChange,
   onSyncMaxSaveToBudget,
   onNavigateTab,
 }) {
   const currentMonthKey = getCurrentMonthKey();
-  const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
+  const [localMonth, setLocalMonth] = useState(currentMonthKey);
+  const selectedMonth = dashboardMonth || localMonth;
+  const setSelectedMonth = onDashboardMonthChange || setLocalMonth;
 
-  // Available months for budget-vs-actual comparison
+  // Available months for budget-vs-actual comparison (expenses + bank-in incomes)
   const availableMonths = useMemo(() => {
     const set = new Set([currentMonthKey]);
     for (const exp of expenses) {
@@ -80,8 +85,22 @@ export default function DashboardTab({
         set.add(exp.date.slice(0, 7));
       }
     }
+    for (const inc of incomeLogs) {
+      if (inc.date && inc.date.length >= 7) {
+        set.add(inc.date.slice(0, 7));
+      }
+    }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [expenses, currentMonthKey]);
+  }, [expenses, incomeLogs, currentMonthKey]);
+
+  // Logged Bank-In Income for selected month & all-time
+  const loggedIncomeSelectedMonth = useMemo(
+    () =>
+      incomeLogs
+        .filter((inc) => selectedMonth === 'all' || inc.date?.startsWith(selectedMonth))
+        .reduce((sum, inc) => sum + (Number(inc.amount) || 0), 0),
+    [incomeLogs, selectedMonth]
+  );
 
   // Planned Monthly Living Expenses (strictly excludes Savings & Investment)
   const plannedLivingExpenses = useMemo(
@@ -112,7 +131,7 @@ export default function DashboardTab({
       map[cat.id] = 0;
     }
     for (const exp of expenses) {
-      if (exp.date?.startsWith(selectedMonth)) {
+      if (selectedMonth === 'all' || exp.date?.startsWith(selectedMonth)) {
         map[exp.category] = (map[exp.category] || 0) + (Number(exp.amount) || 0);
       }
     }
@@ -190,17 +209,27 @@ export default function DashboardTab({
               <Wallet className="w-5 h-5" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between text-xs">
-            <span className="text-slate-400">
-              Gross: <strong className="text-slate-200 tabular-nums">{formatRM(payroll.grossEarnings)}</strong>
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('calculator')}
-              className="text-emerald-400 hover:text-emerald-300 font-semibold inline-flex items-center gap-0.5 cursor-pointer"
-            >
-              Adjust <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+          <div className="mt-4 pt-3 border-t border-slate-800 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">
+                Gross: <strong className="text-slate-200 tabular-nums">{formatRM(payroll.grossEarnings)}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('calculator')}
+                className="text-emerald-400 hover:text-emerald-300 font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+              >
+                Adjust <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {loggedIncomeSelectedMonth > 0 && (
+              <div className="flex items-center justify-between text-[11px] bg-emerald-500/15 border border-emerald-500/30 rounded-lg px-2 py-1 text-emerald-300">
+                <span>Bank-In ({formatMonthLabel(selectedMonth)})</span>
+                <strong className="font-mono tabular-nums">
+                  {formatRM(loggedIncomeSelectedMonth)}
+                </strong>
+              </div>
+            )}
           </div>
         </div>
 
@@ -635,6 +664,7 @@ export default function DashboardTab({
                 onChange={(e) => setSelectedMonth(e.target.value)}
                 className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 outline-none focus:border-slate-900 cursor-pointer"
               >
+                <option value="all">All Months</option>
                 {availableMonths.map((m) => (
                   <option key={m} value={m}>
                     {formatMonthLabel(m)}

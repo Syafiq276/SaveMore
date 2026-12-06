@@ -20,11 +20,12 @@ import {
   exportBackupJSON,
 } from './utils/storage';
 import { getDefaultAppState } from './data/defaults';
-import { formatMonthLabel, formatRM } from './utils/formatters';
+import { formatMonthLabel, formatRM, getCurrentMonthKey } from './utils/formatters';
 
 export default function App() {
   const [appState, setAppState] = useState(() => loadAppState());
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [dashboardMonth, setDashboardMonth] = useState(() => getCurrentMonthKey());
   const [toast, setToast] = useState(null);
 
   // Auto-save every state change to localStorage
@@ -221,6 +222,20 @@ export default function App() {
       incomeLogs: [...stampedIncs, ...(prev.incomeLogs || [])],
     }));
 
+    // Auto-focus Dashboard month filter to the imported statement's month
+    const months = Array.from(
+      new Set(
+        [...stampedExps, ...stampedIncs]
+          .map((e) => e.date?.slice(0, 7))
+          .filter((m) => m && m.length === 7)
+      )
+    );
+    if (months.length === 1) {
+      setDashboardMonth(months[0]);
+    } else if (months.length > 1) {
+      setDashboardMonth('all');
+    }
+
     showToast(
       `Imported ${stampedExps.length} spendings & ${stampedIncs.length} incomes from bank statement`
     );
@@ -334,6 +349,9 @@ export default function App() {
             payroll={livePayroll}
             budgets={appState.budgets}
             expenses={appState.expenses}
+            incomeLogs={appState.incomeLogs || []}
+            dashboardMonth={dashboardMonth}
+            onDashboardMonthChange={setDashboardMonth}
             savingsGoal={appState.savingsGoal}
             onSavingsGoalChange={handleSavingsGoalChange}
             onSyncMaxSaveToBudget={handleSyncMaxSaveToBudget}
