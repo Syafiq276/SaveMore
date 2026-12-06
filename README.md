@@ -31,17 +31,13 @@ npm run dev
 
 Pushing to `testing` runs a build check in GitHub Actions (`.github/workflows/deploy-testing.yml`) and **never** deploys to cPanel.
 
-## Production Deployment (cPanel Git™ Version Control — `SaveMore`)
+## Production Deployment (cPanel Git™ Version Control — `main` Only)
 
-When tested locally and ready to release:
+When tested locally on `testing` and ready to release:
 
-1. Merge `testing` → `main` (via Pull Request or local merge + push).
-2. GitHub Actions (`.github/workflows/deploy-live.yml`) automatically builds `dist/`, generates `.cpanel.yml`, and publishes the compiled static site to the **`deploy-live`** branch.
-3. In your existing cPanel **SaveMore** repo (**cPanel → Git™ Version Control → Manage**):
-   - Set **Checked-out Branch** to **`deploy-live`** (one-time switch).
+1. Merge `testing` → `main` and push.
+2. GitHub Actions (`.github/workflows/deploy-live.yml`) verifies the build and ensures the compiled `dist/` folder is up to date right on **`main`**.
+3. In your cPanel **SaveMore** repo (**cPanel → Git™ Version Control → Manage**):
+   - Keep **Checked-out Branch** set to **`main`**.
    - Click **Pull or Deploy → Update from Remote**, then **Deploy HEAD Commit**.
-   - `.cpanel.yml` automatically copies `assets/`, `index.html`, and `.htaccess` from `/home/<user>/repositories/SaveMore` straight into `$HOME/public_html/` (without deleting unrelated folders).
-
-> **Deploying to a subfolder or addon/subdomain instead of `public_html/`?**  
-> Go to **GitHub Repo → Settings → Secrets and variables → Actions → Variables** and add:
-> - `CPANEL_LIVE_PATH` (e.g. `$HOME/public_html/savemore/` or `$HOME/savemore.yourdomain.com/`)
+   - Root `.cpanel.yml` automatically copies `dist/assets/`, `dist/index.html`, and `dist/.htaccess` from `/home3/syafiqde/repositories/SaveMore` straight into `/home3/syafiqde/public_html/SaveMore/`.

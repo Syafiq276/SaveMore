@@ -1,0 +1,7 @@
+---
+deployment:
+  tasks:
+    - export DEPLOYPATH=/home3/syafiqde/public_html/SaveMore/
+    - /bin/mkdir -p "$DEPLOYPATH"
+    - /bin/rm -rf "$DEPLOYPATH/assets"
+    - /bin/cp -R dist/assets dist/index.html dist/.htaccess "$DEPLOYPATH"
