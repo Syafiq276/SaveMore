@@ -37,18 +37,49 @@ jobs:
       - name: Build production bundle
         env:
           VITE_APP_ENV: production
-        run: npm run build
+        run: |
+          npm run build
+          echo "=== Built dist/ contents ==="
+          ls -lh dist dist/assets
 
-      - name: Commit updated dist/ directly to main if changed
+      - name: Commit updated dist/ directly to main & write deployment summary
+        id: sync_dist
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A dist
+          DEPLOY_TIME="$(TZ=Asia/Kuala_Lumpur date '+%Y-%m-%d %H:%M:%S MYT')"
+          SRC_COMMIT="$(git rev-parse --short HEAD)"
+          SRC_MSG="$(git log -1 --pretty=%s)"
+
           if git diff --cached --quiet; then
-            echo "dist/ is already up to date on main."
+            SYNC_STATUS="Already up to date (no new dist/ changes)"
+            NEW_COMMIT="$SRC_COMMIT"
+            echo "$SYNC_STATUS"
           else
             git commit -m "Build production dist/ for cPanel [skip ci]"
             git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main
+            NEW_COMMIT="$(git rev-parse --short HEAD)"
+            SYNC_STATUS="Updated dist/ and pushed commit \`${NEW_COMMIT}\` to \`main\`"
+            echo "$SYNC_STATUS"
           fi
+
+          {
+            echo "## SaveMore MY — Live Production Build Log"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Timestamp** | ${DEPLOY_TIME} |"
+            echo "| **Branch** | \`main\` |"
+            echo "| **Trigger Commit** | \`${SRC_COMMIT}\` — ${SRC_MSG} |"
+            echo "| **dist/ Sync Status** | ${SYNC_STATUS} |"
+            echo "| **cPanel Target Path** | \`/home3/syafiqde/public_html/SaveMore/\` |"
+            echo "| **cPanel Deploy Log** | \`/home3/syafiqde/logs/savemore-deploy.log\` |"
+            echo ""
+            echo "### Built Artifacts (\`dist/\`)"
+            echo '```text'
+            ls -lh dist dist/assets
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
