@@ -1,26 +1,24 @@
-name: Deploy Testing / Staging (cPanel)
+name: Testing Branch CI Check
 
 on:
   push:
     branches:
       - testing
-  workflow_dispatch:
-
-permissions:
-  contents: write
+  pull_request:
+    branches:
+      - main
 
 concurrency:
-  group: cpanel-deploy-testing
+  group: ci-testing-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-and-deploy-testing:
-    name: Build & Publish Testing for cPanel
+  verify-testing-build:
+    name: Verify Build (Local Testing Only — No cPanel Deploy)
     runs-on: ubuntu-latest
-    environment: testing
 
     steps:
-      - name: Checkout testing branch
+      - name: Checkout branch
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -32,68 +30,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build testing bundle
+      - name: Verify production build succeeds
         env:
           VITE_APP_ENV: testing
         run: npm run build
-
-      - name: Generate .cpanel.yml inside dist/ for cPanel Git Version Control
-        env:
-          CPANEL_TESTING_PATH: ${{ vars.CPANEL_TESTING_PATH }}
-        run: |
-          if [ -n "$CPANEL_TESTING_PATH" ]; then
-            TARGET_DIR="$CPANEL_TESTING_PATH"
-          else
-            TARGET_DIR='$HOME/public_html/testing/'
-          fi
-          cat <<EOF > dist/.cpanel.yml
-          ---
-          deployment:
-            tasks:
-              - export DEPLOYPATH=${TARGET_DIR}
-              - /bin/mkdir -p "\$DEPLOYPATH"
-              - /bin/rm -rf "\$DEPLOYPATH/assets"
-              - /bin/cp -R assets index.html .htaccess "\$DEPLOYPATH"
-          EOF
-          cat dist/.cpanel.yml
-
-      - name: Publish built dist/ to deploy-testing branch (for cPanel Git Version Control)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd dist
-          git init
-          git checkout -b deploy-testing
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Deploy testing build from ${GITHUB_SHA::7}"
-          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" deploy-testing:deploy-testing
-
-      - name: Check optional cPanel FTP secrets
-        id: check_secrets
-        env:
-          FTP_SERVER: ${{ secrets.FTP_SERVER }}
-          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
-          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-          FTP_SERVER_DIR_TESTING: ${{ secrets.FTP_SERVER_DIR_TESTING }}
-        run: |
-          if [ -n "$FTP_SERVER" ] && [ -n "$FTP_USERNAME" ] && [ -n "$FTP_PASSWORD" ] && [ -n "$FTP_SERVER_DIR_TESTING" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Optional FTP push skipped (cPanel Git Version Control branch deploy-testing is already updated)."
-          fi
-
-      - name: Deploy dist/ to cPanel Testing directory via FTP (optional)
-        if: steps.check_secrets.outputs.ready == 'true'
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ${{ secrets.FTP_PROTOCOL || 'ftps' }}
-          port: ${{ secrets.FTP_PORT || '21' }}
-          local-dir: ./dist/
-          server-dir: ${{ secrets.FTP_SERVER_DIR_TESTING }}
-          dangerous-clean-slate: false

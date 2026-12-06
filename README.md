@@ -19,47 +19,29 @@ A responsive FinTech web application tailored to **Malaysian Employment Act 1955
 - **Monthly Budget Blueprint:** Separates 6 Living categories from *Savings & Investment* with Monthly & 12-Month Annualized projections.
 - **Local Persistence & Portability:** Auto-saves to `localStorage`, plus CSV Export and JSON Backup/Restore.
 
-## Local Development
+## Local Development & Testing
+
+Work and test new changes locally on the **`testing`** branch without touching live production:
 
 ```bash
+git checkout testing
 npm install
 npm run dev
 ```
 
-Build for production:
+Pushing to `testing` runs a build check in GitHub Actions (`.github/workflows/deploy-testing.yml`) and **never** deploys to cPanel.
 
-```bash
-npm run build
-```
+## Production Deployment (cPanel Git™ Version Control — `SaveMore`)
 
-## cPanel Deployment (Separate Live & Testing Branches)
+When tested locally and ready to release:
 
-### Method 1: cPanel Git™ Version Control (`repositories/` → `public_html/`) — Zero Secrets Needed
+1. Merge `testing` → `main` (via Pull Request or local merge + push).
+2. GitHub Actions (`.github/workflows/deploy-live.yml`) automatically builds `dist/`, generates `.cpanel.yml`, and publishes the compiled static site to the **`deploy-live`** branch.
+3. In your existing cPanel **SaveMore** repo (**cPanel → Git™ Version Control → Manage**):
+   - Set **Checked-out Branch** to **`deploy-live`** (one-time switch).
+   - Click **Pull or Deploy → Update from Remote**, then **Deploy HEAD Commit**.
+   - `.cpanel.yml` automatically copies `assets/`, `index.html`, and `.htaccess` from `/home/<user>/repositories/SaveMore` straight into `$HOME/public_html/` (without deleting unrelated folders).
 
-cPanel clones Git repos into `/home/<user>/repositories/...` instead of `public_html/`. To handle this automatically without needing Node.js on cPanel:
-
-1. Push source code to **`testing`** or **`main`**.
-2. GitHub Actions automatically builds `dist/`, generates a `.cpanel.yml` deployment file inside it, and publishes the compiled static site to dedicated deploy branches:
-
-| Source Branch | Auto-Built Branch for cPanel | Default Target Folder (`.cpanel.yml`) | Environment Badge |
-| :--- | :--- | :--- | :--- |
-| `testing` | **`deploy-testing`** | `$HOME/public_html/testing/` | Amber **TESTING** pill |
-| `main` | **`deploy-live`** | `$HOME/public_html/` | Clean production UI |
-
-3. In **cPanel → Git™ Version Control → Create**, clone `https://github.com/Syafiq276/SaveMore.git` twice (two isolated repos):
-   - **Testing repo:** Repository Path `/home/<user>/repositories/savemore-testing`, Checked-out Branch = **`deploy-testing`**
-   - **Live repo:** Repository Path `/home/<user>/repositories/savemore-live`, Checked-out Branch = **`deploy-live`**
-4. In each cPanel repo, open **Manage → Pull or Deploy → Update from Remote**, then click **Deploy HEAD Commit**. The `.cpanel.yml` file copies `index.html`, `.htaccess`, and `assets/` from `repositories/` straight into `public_html/` (or `public_html/testing/`) without deleting unrelated folders.
-
-> **Using a subdomain or custom folder?** In **GitHub Repo → Settings → Secrets and variables → Actions → Variables** (not Secrets), optionally set:
-> - `CPANEL_LIVE_PATH` (e.g. `$HOME/savemore.yourdomain.com/`)
-> - `CPANEL_TESTING_PATH` (e.g. `$HOME/testing.yourdomain.com/`)
-
-### Method 2 (Optional): Automatic FTP Push from GitHub Actions
-
-If you want pushes to auto-upload to cPanel without clicking *Pull or Deploy* in cPanel, add these **Repository Secrets** (`Settings → Secrets and variables → Actions → Secrets`):
-
-- `FTP_SERVER`, `FTP_USERNAME`, `FTP_PASSWORD`
-- `FTP_SERVER_DIR_LIVE` (e.g. `/public_html/`)
-- `FTP_SERVER_DIR_TESTING` (e.g. `/public_html/testing/`)
-- *(Optional)* `FTP_PROTOCOL` (`ftps` default), `FTP_PORT` (`21` default)
+> **Deploying to a subfolder or addon/subdomain instead of `public_html/`?**  
+> Go to **GitHub Repo → Settings → Secrets and variables → Actions → Variables** and add:
+> - `CPANEL_LIVE_PATH` (e.g. `$HOME/public_html/savemore/` or `$HOME/savemore.yourdomain.com/`)
