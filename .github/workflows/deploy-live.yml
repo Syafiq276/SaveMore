@@ -1,4 +1,4 @@
-name: Build Production dist on main (cPanel)
+name: Build & Auto-Deploy Live (cPanel)
 
 on:
   push:
@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-dist-on-main:
-    name: Build & Sync dist/ on main for cPanel Git Version Control
+  build-and-deploy-main:
+    name: Build dist/ on main & Auto-Deploy to cPanel
     runs-on: ubuntu-latest
 
     steps:
@@ -42,7 +42,7 @@ jobs:
           echo "=== Built dist/ contents ==="
           ls -lh dist dist/assets
 
-      - name: Commit updated dist/ directly to main & write deployment summary
+      - name: Commit updated dist/ directly to main if changed
         id: sync_dist
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -50,32 +50,85 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A dist
-          DEPLOY_TIME="$(TZ=Asia/Kuala_Lumpur date '+%Y-%m-%d %H:%M:%S MYT')"
           SRC_COMMIT="$(git rev-parse --short HEAD)"
           SRC_MSG="$(git log -1 --pretty=%s)"
 
           if git diff --cached --quiet; then
             SYNC_STATUS="Already up to date (no new dist/ changes)"
-            NEW_COMMIT="$SRC_COMMIT"
             echo "$SYNC_STATUS"
           else
             git commit -m "Build production dist/ for cPanel [skip ci]"
             git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main
             NEW_COMMIT="$(git rev-parse --short HEAD)"
-            SYNC_STATUS="Updated dist/ and pushed commit \`${NEW_COMMIT}\` to \`main\`"
+            SYNC_STATUS="Updated dist/ and pushed commit ${NEW_COMMIT} to main"
             echo "$SYNC_STATUS"
           fi
 
+          echo "src_commit=${SRC_COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "src_msg=${SRC_MSG}" >> "$GITHUB_OUTPUT"
+          echo "sync_status=${SYNC_STATUS}" >> "$GITHUB_OUTPUT"
+
+      - name: Auto-Pull & Deploy on cPanel via HTTPS UAPI (Port 2083)
+        id: cpanel_deploy
+        env:
+          CPANEL_API_TOKEN: ${{ secrets.CPANEL_API_TOKEN }}
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_USERNAME: ${{ secrets.CPANEL_USERNAME }}
+          CPANEL_REPO_ROOT: ${{ vars.CPANEL_REPO_ROOT }}
+        run: |
+          if [ -z "$CPANEL_API_TOKEN" ]; then
+            echo "deploy_status=Skipped (add CPANEL_API_TOKEN secret in GitHub to enable auto-deploy)" >> "$GITHUB_OUTPUT"
+            echo "Skipping automatic cPanel UAPI deploy: CPANEL_API_TOKEN secret is not set."
+            exit 0
+          fi
+
+          HOST="${CPANEL_HOST:-syafiqdev.xyz}"
+          USER="${CPANEL_USERNAME:-syafiqde}"
+          REPO_ROOT="${CPANEL_REPO_ROOT:-/home3/syafiqde/repositories/SaveMore}"
+
+          echo "=== 1. Triggering cPanel Git Pull (VersionControl/update) on ${HOST}:2083 ==="
+          PULL_RES=$(curl -sS --fail-with-body -G \
+            -H "Authorization: cpanel ${USER}:${CPANEL_API_TOKEN}" \
+            --data-urlencode "repository_root=${REPO_ROOT}" \
+            --data-urlencode "branch=main" \
+            "https://${HOST}:2083/execute/VersionControl/update")
+          echo "$PULL_RES" | jq .
+          PULL_OK=$(echo "$PULL_RES" | jq -r '.status // 0')
+          if [ "$PULL_OK" != "1" ]; then
+            echo "::error::cPanel Git Pull failed: $(echo "$PULL_RES" | jq -r '.errors | join("; ")')"
+            exit 1
+          fi
+
+          echo "=== 2. Triggering cPanel Deploy HEAD Commit (VersionControlDeployment/create) ==="
+          DEPLOY_RES=$(curl -sS --fail-with-body -G \
+            -H "Authorization: cpanel ${USER}:${CPANEL_API_TOKEN}" \
+            --data-urlencode "repository_root=${REPO_ROOT}" \
+            "https://${HOST}:2083/execute/VersionControlDeployment/create")
+          echo "$DEPLOY_RES" | jq .
+          DEPLOY_OK=$(echo "$DEPLOY_RES" | jq -r '.status // 0')
+          if [ "$DEPLOY_OK" != "1" ]; then
+            echo "::error::cPanel Deploy failed: $(echo "$DEPLOY_RES" | jq -r '.errors | join("; ")')"
+            exit 1
+          fi
+
+          TASK_ID=$(echo "$DEPLOY_RES" | jq -r '.data.task_id // "triggered"')
+          echo "deploy_status=Deployed to https://syafiqdev.xyz/SaveMore/ (cPanel task: ${TASK_ID})" >> "$GITHUB_OUTPUT"
+
+      - name: Write Deployment Summary Log
+        if: always()
+        run: |
+          DEPLOY_TIME="$(TZ=Asia/Kuala_Lumpur date '+%Y-%m-%d %H:%M:%S MYT')"
           {
-            echo "## SaveMore MY — Live Production Build Log"
+            echo "## SaveMore MY — Live Production Deploy Log"
             echo ""
             echo "| Field | Value |"
             echo "| :--- | :--- |"
             echo "| **Timestamp** | ${DEPLOY_TIME} |"
             echo "| **Branch** | \`main\` |"
-            echo "| **Trigger Commit** | \`${SRC_COMMIT}\` — ${SRC_MSG} |"
-            echo "| **dist/ Sync Status** | ${SYNC_STATUS} |"
-            echo "| **cPanel Target Path** | \`/home3/syafiqde/public_html/SaveMore/\` |"
+            echo "| **Trigger Commit** | \`${{ steps.sync_dist.outputs.src_commit }}\` — ${{ steps.sync_dist.outputs.src_msg }} |"
+            echo "| **dist/ Sync** | ${{ steps.sync_dist.outputs.sync_status }} |"
+            echo "| **cPanel Auto-Deploy** | ${{ steps.cpanel_deploy.outputs.deploy_status || 'Failed (check step logs)' }} |"
+            echo "| **Live URL** | https://syafiqdev.xyz/SaveMore/ |"
             echo "| **cPanel Deploy Log** | \`/home3/syafiqde/logs/savemore-deploy.log\` |"
             echo ""
             echo "### Built Artifacts (\`dist/\`)"
