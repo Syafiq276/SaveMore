@@ -1,0 +1,179 @@
+import {
+  BUDGET_CATEGORIES,
+  CATEGORY_MAP,
+  DEFAULT_BUDGETS,
+  DEFAULT_PAYROLL_CONFIG,
+  DEFAULT_SAVINGS_GOAL,
+  getDefaultAppState,
+} from '../data/defaults.js';
+
+export const STORAGE_KEY = 'savemore_qc_tracker_v1';
+
+/**
+ * Safely loads persisted application state from localStorage with schema migration fallback.
+ */
+export function loadAppState() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return getDefaultAppState();
+
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return getDefaultAppState();
+    }
+
+    return sanitizeImportedState(parsed);
+  } catch (err) {
+    console.warn('SaveMore: Failed to load localStorage state, using defaults.', err);
+    return getDefaultAppState();
+  }
+}
+
+/**
+ * Persists full application state to localStorage.
+ */
+export function saveAppState(state) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch (err) {
+    console.warn('SaveMore: Failed to persist state to localStorage.', err);
+  }
+}
+
+/**
+ * Validates and merges any loaded or imported JSON backup into a clean app state object.
+ */
+export function sanitizeImportedState(raw) {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Invalid backup format: expected a JSON object.');
+  }
+
+  const payrollConfig = {
+    ...DEFAULT_PAYROLL_CONFIG,
+    ...(raw.payrollConfig && typeof raw.payrollConfig === 'object'
+      ? raw.payrollConfig
+      : {}),
+  };
+
+  const savingsGoal = {
+    ...DEFAULT_SAVINGS_GOAL,
+    ...(raw.savingsGoal && typeof raw.savingsGoal === 'object'
+      ? raw.savingsGoal
+      : {}),
+  };
+
+  const budgets = { ...DEFAULT_BUDGETS };
+  if (raw.budgets && typeof raw.budgets === 'object') {
+    for (const cat of BUDGET_CATEGORIES) {
+      const val = Number(raw.budgets[cat.id]);
+      if (!Number.isNaN(val) && val >= 0) {
+        budgets[cat.id] = val;
+      }
+    }
+  }
+
+  const validCategoryIds = new Set(BUDGET_CATEGORIES.map((c) => c.id));
+  const expenses = Array.isArray(raw.expenses)
+    ? raw.expenses
+        .filter((e) => e && typeof e === 'object')
+        .map((e, idx) => ({
+          id: String(e.id || `exp-import-${Date.now()}-${idx}`),
+          date: typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date)
+            ? e.date
+            : new Date().toISOString().slice(0, 10),
+          category: validCategoryIds.has(e.category)
+            ? e.category
+            : 'personal_lifestyle',
+          description: String(e.description || 'Untitled Expense').slice(0, 140),
+          paymentMethod: String(e.paymentMethod || 'Cash'),
+          amount: Math.max(0, Number(e.amount) || 0),
+        }))
+    : [];
+
+  return {
+    version: 1,
+    payrollConfig,
+    savingsGoal,
+    budgets,
+    expenses,
+  };
+}
+
+/**
+ * Triggers a browser file download with given filename, content, and MIME type.
+ */
+function triggerDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Escapes a CSV cell safely against commas, quotes, and newlines.
+ */
+function csvCell(val) {
+  const str = String(val ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Exports expense records (and summary header) as a clean CSV file.
+ */
+export function exportExpensesToCSV(expenses, label = 'all') {
+  const headers = [
+    'Date',
+    'Category',
+    'Group',
+    'Description / Vendor',
+    'Payment Method',
+    'Amount (RM)',
+  ];
+
+  const rows = [...expenses]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((item) => {
+      const cat = CATEGORY_MAP[item.category];
+      return [
+        csvCell(item.date),
+        csvCell(cat ? cat.name : item.category),
+        csvCell(cat ? (cat.group === 'savings' ? 'Savings' : 'Living') : 'Living'),
+        csvCell(item.description),
+        csvCell(item.paymentMethod),
+        csvCell((Number(item.amount) || 0).toFixed(2)),
+      ].join(',');
+    });
+
+  const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+  const stamp = new Date().toISOString().slice(0, 10);
+  triggerDownload(
+    `savemore-expenses-${label}-${stamp}.csv`,
+    csvContent,
+    'text/csv;charset=utf-8;'
+  );
+}
+
+/**
+ * Exports full application backup (payroll settings, goals, budgets, expenses) as JSON.
+ */
+export function exportBackupJSON(state) {
+  const payload = {
+    app: 'SaveMore MY — QC Technician Shift Earnings & Expense Tracker',
+    exportedAt: new Date().toISOString(),
+    ...state,
+  };
+  const stamp = new Date().toISOString().slice(0, 10);
+  triggerDownload(
+    `savemore-backup-${stamp}.json`,
+    JSON.stringify(payload, null, 2),
+    'application/json;charset=utf-8;'
+  );
+}

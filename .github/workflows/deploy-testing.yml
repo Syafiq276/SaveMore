@@ -1,0 +1,63 @@
+name: Deploy Testing / Staging (cPanel)
+
+on:
+  push:
+    branches:
+      - testing
+  workflow_dispatch:
+
+concurrency:
+  group: cpanel-deploy-testing
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy-testing:
+    name: Build & Deploy to Testing cPanel
+    runs-on: ubuntu-latest
+    environment: testing
+
+    steps:
+      - name: Checkout testing branch
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build testing bundle
+        env:
+          VITE_APP_ENV: testing
+        run: npm run build
+
+      - name: Check cPanel FTP secrets
+        id: check_secrets
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_SERVER_DIR_TESTING: ${{ secrets.FTP_SERVER_DIR_TESTING }}
+        run: |
+          if [ -n "$FTP_SERVER" ] && [ -n "$FTP_USERNAME" ] && [ -n "$FTP_PASSWORD" ] && [ -n "$FTP_SERVER_DIR_TESTING" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping cPanel Testing deploy: configure FTP_SERVER, FTP_USERNAME, FTP_PASSWORD, and FTP_SERVER_DIR_TESTING in GitHub Repository Secrets."
+          fi
+
+      - name: Deploy dist/ to cPanel Testing directory
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ${{ secrets.FTP_PROTOCOL || 'ftps' }}
+          port: ${{ secrets.FTP_PORT || '21' }}
+          local-dir: ./dist/
+          server-dir: ${{ secrets.FTP_SERVER_DIR_TESTING }}
+          dangerous-clean-slate: false
