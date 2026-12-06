@@ -4,6 +4,7 @@ import Header from './components/Header';
 import DashboardTab from './components/DashboardTab';
 import ShiftCalcTab from './components/ShiftCalcTab';
 import CalendarProjectionTab from './components/CalendarProjectionTab';
+import InvestmentsTab from './components/InvestmentsTab';
 import ExpenseLogTab from './components/ExpenseLogTab';
 import BudgetTab from './components/BudgetTab';
 import {
@@ -15,6 +16,7 @@ import {
   saveAppState,
   sanitizeImportedState,
   exportExpensesToCSV,
+  exportInvestmentsToCSV,
   exportBackupJSON,
 } from './utils/storage';
 import { getDefaultAppState } from './data/defaults';
@@ -177,6 +179,41 @@ export default function App() {
     showToast('Transaction removed from log');
   };
 
+  const handleAddInvestment = (entry) => {
+    const newItem = {
+      ...entry,
+      id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    };
+    setAppState((prev) => ({
+      ...prev,
+      investments: [newItem, ...(prev.investments || [])],
+    }));
+    showToast(`Added investment: ${entry.name}`);
+  };
+
+  const handleUpdateInvestment = (id, updated) => {
+    setAppState((prev) => ({
+      ...prev,
+      investments: (prev.investments || []).map((item) =>
+        item.id === id ? { ...item, ...updated, id } : item
+      ),
+    }));
+    showToast(`Updated ${updated.name}`);
+  };
+
+  const handleDeleteInvestment = (id) => {
+    setAppState((prev) => ({
+      ...prev,
+      investments: (prev.investments || []).filter((item) => item.id !== id),
+    }));
+    showToast('Investment holding removed');
+  };
+
+  const handleExportInvestmentsCSV = (list) => {
+    exportInvestmentsToCSV(list);
+    showToast(`Exported ${list.length} investment holdings to CSV`);
+  };
+
   const handleExportAllCSV = () => {
     exportExpensesToCSV(appState.expenses, 'all');
     showToast(`Exported ${appState.expenses.length} expenses to CSV`);
@@ -271,6 +308,17 @@ export default function App() {
             budgets={appState.budgets}
             projectionSettings={appState.projectionSettings}
             onUpdateProjectionSettings={handleUpdateProjectionSettings}
+          />
+        )}
+
+        {activeTab === 'investments' && (
+          <InvestmentsTab
+            investments={appState.investments || []}
+            savingsBudgetTarget={appState.budgets?.savings_investment || 0}
+            onAddInvestment={handleAddInvestment}
+            onUpdateInvestment={handleUpdateInvestment}
+            onDeleteInvestment={handleDeleteInvestment}
+            onExportInvestmentsCSV={handleExportInvestmentsCSV}
           />
         )}
 

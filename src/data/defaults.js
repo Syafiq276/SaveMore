@@ -368,11 +368,58 @@ export function generateNormalMonFriMonth(monthKey, defaultOtHours = 0) {
   return entries;
 }
 
+export function createInitialInvestments() {
+  return [
+    {
+      id: 'inv-seed-1',
+      name: 'ASB Utama',
+      type: 'asb',
+      riskLevel: 'low',
+      platform: 'myASNB',
+      investedAmount: 2500,
+      currentValue: 2630,
+      monthlyContribution: 350,
+      expectedReturnPct: 5.25,
+      certificateAmount: 0,
+      financingRatePct: 0,
+      notes: 'Emergency & core Bumiputera dividend fund',
+    },
+    {
+      id: 'inv-seed-2',
+      name: 'Public Gold GAP (999.9)',
+      type: 'gold',
+      riskLevel: 'medium',
+      platform: 'Public Gold',
+      investedAmount: 1200,
+      currentValue: 1340,
+      monthlyContribution: 150,
+      expectedReturnPct: 8.0,
+      certificateAmount: 0,
+      financingRatePct: 0,
+      notes: 'Inflation hedge (~3.1g accumulated)',
+    },
+    {
+      id: 'inv-seed-3',
+      name: 'Bursa & US ETF Growth',
+      type: 'stocks',
+      riskLevel: 'high',
+      platform: 'Moomoo',
+      investedAmount: 1000,
+      currentValue: 1085,
+      monthlyContribution: 200,
+      expectedReturnPct: 10.0,
+      certificateAmount: 0,
+      financingRatePct: 0,
+      notes: 'Long-term monthly DCA',
+    },
+  ];
+}
+
 export function getDefaultAppState() {
   const currentMonth = getCurrentMonthKey();
   const prevMonth = addMonthsToKey(currentMonth, -1);
   return {
-    version: 3,
+    version: 4,
     payrollConfig: { ...DEFAULT_PAYROLL_CONFIG },
     useCalendarForLivePayroll: false,
     activeCalendarMonth: currentMonth,
@@ -384,5 +431,6 @@ export function getDefaultAppState() {
     savingsGoal: { ...DEFAULT_SAVINGS_GOAL },
     budgets: { ...DEFAULT_BUDGETS },
     expenses: createInitialExpenses(),
+    investments: createInitialInvestments(),
   };
 }

@@ -6,9 +6,11 @@ import {
   DEFAULT_PAYROLL_CONFIG,
   DEFAULT_PROJECTION_SETTINGS,
   DEFAULT_SAVINGS_GOAL,
+  createInitialInvestments,
   generateRotating5253Month,
   getDefaultAppState,
 } from '../data/defaults.js';
+import { INVESTMENT_TYPE_MAP, RISK_LEVEL_MAP } from './investments.js';
 import { getCurrentMonthKey } from './formatters.js';
 
 export const STORAGE_KEY = 'savemore_qc_tracker_v1';
@@ -132,8 +134,35 @@ export function sanitizeImportedState(raw) {
       : {}),
   };
 
+  const investments = Array.isArray(raw.investments)
+    ? raw.investments
+        .filter((inv) => inv && typeof inv === 'object')
+        .map((inv, idx) => {
+          const safeType = INVESTMENT_TYPE_MAP[inv.type] ? inv.type : 'custom';
+          const safeRisk = RISK_LEVEL_MAP[inv.riskLevel]
+            ? inv.riskLevel
+            : INVESTMENT_TYPE_MAP[safeType]?.defaultRisk || 'medium';
+          return {
+            id: String(inv.id || `inv-import-${Date.now()}-${idx}`),
+            name: String(inv.name || 'Untitled Investment').slice(0, 100),
+            type: safeType,
+            riskLevel: safeRisk,
+            platform: String(inv.platform || '').slice(0, 60),
+            investedAmount: Math.max(0, Number(inv.investedAmount) || 0),
+            currentValue: Math.max(0, Number(inv.currentValue) || 0),
+            monthlyContribution: Math.max(0, Number(inv.monthlyContribution) || 0),
+            expectedReturnPct: Number.isFinite(Number(inv.expectedReturnPct))
+              ? Number(inv.expectedReturnPct)
+              : INVESTMENT_TYPE_MAP[safeType]?.defaultReturnPct || 5,
+            certificateAmount: Math.max(0, Number(inv.certificateAmount) || 0),
+            financingRatePct: Math.max(0, Number(inv.financingRatePct) || 0),
+            notes: String(inv.notes || '').slice(0, 160),
+          };
+        })
+    : createInitialInvestments();
+
   return {
-    version: 2,
+    version: 4,
     payrollConfig,
     useCalendarForLivePayroll: Boolean(raw.useCalendarForLivePayroll),
     activeCalendarMonth,
@@ -142,6 +171,7 @@ export function sanitizeImportedState(raw) {
     savingsGoal,
     budgets,
     expenses,
+    investments,
   };
 }
 
@@ -221,5 +251,54 @@ export function exportBackupJSON(state) {
     `savemore-backup-${stamp}.json`,
     JSON.stringify(payload, null, 2),
     'application/json;charset=utf-8;'
+  );
+}
+
+/**
+ * Exports investment holdings portfolio as CSV.
+ */
+export function exportInvestmentsToCSV(investments = []) {
+  const headers = [
+    'Asset Name',
+    'Type',
+    'Risk Level',
+    'Platform',
+    'Invested Capital (RM)',
+    'Current Value (RM)',
+    'Profit/Loss (RM)',
+    'Monthly Contribution (RM)',
+    'Expected Return (% p.a.)',
+    'ASB-F Certificate (RM)',
+    'Financing Rate (% p.a.)',
+    'Notes',
+  ];
+
+  const rows = investments.map((inv) => {
+    const invested = Number(inv.investedAmount) || 0;
+    const current = Number(inv.currentValue) || 0;
+    const pl = current - invested;
+    const typeMeta = INVESTMENT_TYPE_MAP[inv.type];
+    return [
+      csvCell(inv.name),
+      csvCell(typeMeta ? typeMeta.label : inv.type),
+      csvCell(String(inv.riskLevel || 'medium').toUpperCase()),
+      csvCell(inv.platform || ''),
+      csvCell(invested.toFixed(2)),
+      csvCell(current.toFixed(2)),
+      csvCell(pl.toFixed(2)),
+      csvCell((Number(inv.monthlyContribution) || 0).toFixed(2)),
+      csvCell((Number(inv.expectedReturnPct) || 0).toFixed(2)),
+      csvCell((Number(inv.certificateAmount) || 0).toFixed(2)),
+      csvCell((Number(inv.financingRatePct) || 0).toFixed(2)),
+      csvCell(inv.notes || ''),
+    ].join(',');
+  });
+
+  const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+  const stamp = new Date().toISOString().slice(0, 10);
+  triggerDownload(
+    `savemore-investments-${stamp}.csv`,
+    csvContent,
+    'text/csv;charset=utf-8;'
   );
 }

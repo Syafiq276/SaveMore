@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   Calculator,
   CalendarRange,
+  Briefcase,
   ReceiptText,
   PieChart,
   Download,
@@ -17,6 +18,7 @@ const NAV_TABS = [
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
   { id: 'calculator', label: 'Shift & Payslip', shortLabel: 'Payslip', icon: Calculator },
   { id: 'calendar', label: 'Calendar & Forecast', shortLabel: 'Calendar', icon: CalendarRange },
+  { id: 'investments', label: 'Investments', shortLabel: 'Invest', icon: Briefcase },
   { id: 'expenses', label: 'Expense Log', shortLabel: 'Expenses', icon: ReceiptText },
   { id: 'budget', label: 'Budget Blueprint', shortLabel: 'Budget', icon: PieChart },
 ];
