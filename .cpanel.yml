@@ -2,16 +2,4 @@
 deployment:
   tasks:
     - export DEPLOYPATH=/home3/syafiqde/public_html/SaveMore/
-    - export LOGDIR=/home3/syafiqde/logs
-    - export LOGFILE=/home3/syafiqde/logs/savemore-deploy.log
-    - /bin/mkdir -p "$LOGDIR" "$DEPLOYPATH"
-    - 'echo "============================================================" >> "$LOGFILE"'
-    - 'echo "[$(TZ=Asia/Kuala_Lumpur date +%Y-%m-%dT%H:%M:%S+0800)] SaveMore cPanel Deploy Started" >> "$LOGFILE" 2>&1'
-    - 'echo "Repo Path : $(pwd)" >> "$LOGFILE" 2>&1'
-    - 'echo "Target Dir: $DEPLOYPATH" >> "$LOGFILE" 2>&1'
-    - 'echo "Branch    : $(git rev-parse --abbrev-ref HEAD 2>/dev/null)" >> "$LOGFILE" 2>&1'
-    - 'echo "Commit    : $(git log -1 --oneline 2>/dev/null)" >> "$LOGFILE" 2>&1'
-    - '/bin/rm -rfv "$DEPLOYPATH/assets" >> "$LOGFILE" 2>&1'
-    - '/bin/cp -Rv dist/assets dist/index.html dist/.htaccess "$DEPLOYPATH" >> "$LOGFILE" 2>&1'
-    - '/bin/ls -la "$DEPLOYPATH" "$DEPLOYPATH/assets" >> "$LOGFILE" 2>&1'
-    - 'echo "[$(TZ=Asia/Kuala_Lumpur date +%Y-%m-%dT%H:%M:%S+0800)] SaveMore cPanel Deploy Completed" >> "$LOGFILE" 2>&1'
+    - /bin/sh scripts/cpanel-deploy.sh
