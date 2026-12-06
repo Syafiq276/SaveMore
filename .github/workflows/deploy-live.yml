@@ -47,7 +47,7 @@ jobs:
           if [ -n "$CPANEL_LIVE_PATH" ]; then
             TARGET_DIR="$CPANEL_LIVE_PATH"
           else
-            TARGET_DIR='$HOME/public_html/'
+            TARGET_DIR='/home3/syafiqde/public_html/SaveMore/'
           fi
           cat <<EOF > dist/.cpanel.yml
           ---
