@@ -19,6 +19,10 @@ import {
   SlidersHorizontal,
   Scissors,
   ArrowRight,
+  Flag,
+  CalendarPlus,
+  CloudDownload,
+  RefreshCw,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -36,7 +40,14 @@ import {
   LIVING_CATEGORIES,
   generateNormalMonFriMonth,
   generateRotating5253Month,
+  getShiftStreakMapForMonth,
 } from '../data/defaults.js';
+import {
+  MALAYSIA_STATES,
+  exportMonthRosterToICS,
+  fetchGoogleMalaysiaHolidays,
+  getHolidaysForState,
+} from '../data/malaysiaHolidays.js';
 import {
   calculateCalendarMonthPayroll,
   calculateMultiYearProjection,
@@ -111,6 +122,11 @@ export default function CalendarProjectionTab({
   onChangeActiveMonth,
   calendarRosters,
   onUpdateMonthRoster,
+  onBulkUpdateRosters,
+  holidayState,
+  onChangeHolidayState,
+  customHolidays,
+  onSaveCustomHolidays,
   useCalendarForLivePayroll,
   onToggleUseCalendarLive,
   payrollConfig,
@@ -124,10 +140,34 @@ export default function CalendarProjectionTab({
   const [brushOtHours, setBrushOtHours] = useState(2);
   const [selectedDayISO, setSelectedDayISO] = useState(null);
   const [showMonthlyTable, setShowMonthlyTable] = useState(false);
+  const [showGooglePanel, setShowGooglePanel] = useState(false);
+  const [googleApiKey, setGoogleApiKey] = useState('');
+  const [googleSyncBusy, setGoogleSyncBusy] = useState(false);
+  const [googleSyncMsg, setGoogleSyncMsg] = useState('');
 
   const monthEntries = calendarRosters[activeCalendarMonth] || {};
   const useOtCutOff = payrollConfig.useOtCutOff !== false;
   const otCutOffDay = payrollConfig.otCutOffDay ?? 18;
+
+  // Malaysian holidays (built-in 2025-2028 + any Google Calendar synced holidays)
+  const holidayMap = useMemo(
+    () => getHolidaysForState(holidayState || 'selangor', customHolidays),
+    [holidayState, customHolidays]
+  );
+
+  const monthHolidays = useMemo(
+    () =>
+      Object.values(holidayMap)
+        .filter((h) => h.date.startsWith(activeCalendarMonth))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [holidayMap, activeCalendarMonth]
+  );
+
+  // Continuous shift numbering continuing seamlessly from previous month's final days!
+  const streakMap = useMemo(
+    () => getShiftStreakMapForMonth(calendarRosters, activeCalendarMonth),
+    [calendarRosters, activeCalendarMonth]
+  );
 
   // Build calendar grid cells (Monday-first)
   const calendarCells = useMemo(() => {
@@ -262,6 +302,52 @@ export default function CalendarProjectionTab({
     onUpdateMonthRoster(activeCalendarMonth, copied);
   };
 
+  const handleFillNext12MonthsContinuous = () => {
+    const updated = { ...calendarRosters };
+    // Ensure active month has a starting pattern first if empty
+    const currentHasShifts = Object.values(updated[activeCalendarMonth] || {}).some(
+      (e) => e && e.type && e.type !== 'off'
+    );
+    if (!currentHasShifts) {
+      updated[activeCalendarMonth] = generateRotating5253Month(
+        activeCalendarMonth,
+        { calendarRosters: updated }
+      );
+    }
+    let cursor = activeCalendarMonth;
+    for (let i = 1; i <= 11; i++) {
+      cursor = shiftMonthKey(cursor, 1);
+      updated[cursor] = generateRotating5253Month(cursor, {
+        calendarRosters: updated,
+      });
+    }
+    onBulkUpdateRosters(updated, 'Filled 12 continuous 5/2 & 5/3 months');
+  };
+
+  const handleStampHolidaysAsPH = () => {
+    if (monthHolidays.length === 0) return;
+    const next = { ...monthEntries };
+    for (const hol of monthHolidays) {
+      next[hol.date] = { type: 'ph', otHours: 0 };
+    }
+    onUpdateMonthRoster(activeCalendarMonth, next);
+  };
+
+  const handleGoogleSync = async () => {
+    setGoogleSyncBusy(true);
+    setGoogleSyncMsg('');
+    try {
+      const synced = await fetchGoogleMalaysiaHolidays({ apiKey: googleApiKey });
+      const count = Object.keys(synced).length;
+      onSaveCustomHolidays(synced);
+      setGoogleSyncMsg(`Synced ${count} Malaysian holidays from Google Calendar!`);
+    } catch (err) {
+      setGoogleSyncMsg(err?.message || 'Failed to fetch Google Calendar holidays.');
+    } finally {
+      setGoogleSyncBusy(false);
+    }
+  };
+
   const prevMonthKey = shiftMonthKey(activeCalendarMonth, -1);
   const hasPrevMonthData =
     calendarRosters[prevMonthKey] &&
@@ -380,13 +466,25 @@ export default function CalendarProjectionTab({
                     onClick={() =>
                       onUpdateMonthRoster(
                         activeCalendarMonth,
-                        generateRotating5253Month(activeCalendarMonth)
+                        generateRotating5253Month(activeCalendarMonth, {
+                          calendarRosters,
+                        })
                       )
                     }
+                    title="Auto-fill 5/2 & 5/3 continuing seamlessly from previous month's last shift"
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                     5/2 &amp; 5/3 Auto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFillNext12MonthsContinuous}
+                    title="Continuously project the 5/2 & 5/3 rotating shift cycle for the next 12 months"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Fill 12 Mo
                   </button>
                   <button
                     type="button"
@@ -420,6 +518,110 @@ export default function CalendarProjectionTab({
                     Clear
                   </button>
                 </div>
+              </div>
+
+              {/* Malaysian Public Holidays & Google Calendar Sync Strip */}
+              <div className="p-3.5 rounded-xl bg-rose-50/60 border border-rose-200/80 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                      <Flag className="w-3.5 h-3.5 text-rose-600" />
+                      MY Holidays ({monthHolidays.length})
+                    </span>
+                    <select
+                      aria-label="Select Malaysian state for holidays"
+                      value={holidayState || 'selangor'}
+                      onChange={(e) => onChangeHolidayState(e.target.value)}
+                      className="px-2 py-1 rounded-lg border border-rose-200 bg-white text-[11px] font-semibold text-slate-700 outline-none cursor-pointer"
+                    >
+                      {MALAYSIA_STATES.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {monthHolidays.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleStampHolidaysAsPH}
+                        className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition cursor-pointer"
+                      >
+                        Mark Holidays as PH 3.0x
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportMonthRosterToICS(
+                          activeCalendarMonth,
+                          monthEntries,
+                          CALENDAR_SHIFT_MAP
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                    >
+                      <CalendarPlus className="w-3.5 h-3.5 text-sky-600" />
+                      Export .ICS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowGooglePanel((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                    >
+                      <CloudDownload className="w-3.5 h-3.5 text-emerald-600" />
+                      Google Calendar API
+                    </button>
+                  </div>
+                </div>
+
+                {monthHolidays.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {monthHolidays.map((h) => (
+                      <span
+                        key={h.date}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-rose-200 text-[11px] font-semibold text-rose-800"
+                      >
+                        <span className="font-mono font-bold text-rose-600">
+                          {Number(h.date.slice(8, 10))}
+                        </span>
+                        {h.name}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    No gazetted Malaysian public holidays in{' '}
+                    {formatMonthLabel(activeCalendarMonth)} for this state.
+                  </p>
+                )}
+
+                {showGooglePanel && (
+                  <div className="pt-2.5 mt-1 border-t border-rose-200/80 flex flex-col sm:flex-row sm:items-center gap-2">
+                    <input
+                      type="password"
+                      placeholder="Optional: Paste Google Calendar API Key to sync live MY holidays"
+                      value={googleApiKey}
+                      onChange={(e) => setGoogleApiKey(e.target.value)}
+                      className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs outline-none focus:border-slate-900"
+                    />
+                    <button
+                      type="button"
+                      disabled={googleSyncBusy}
+                      onClick={handleGoogleSync}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold transition cursor-pointer shrink-0"
+                    >
+                      {googleSyncBusy ? 'Syncing...' : 'Sync from Google'}
+                    </button>
+                    {googleSyncMsg && (
+                      <p className="text-[11px] font-semibold text-slate-700 sm:ml-1">
+                        {googleSyncMsg}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* 18th Monthly OT Cut-Off Toggle Banner */}
@@ -599,19 +801,34 @@ export default function CalendarProjectionTab({
                   const otHrs = Number(cell.entry?.otHours) || 0;
                   const isCutOffDay = useOtCutOff && cell.day === otCutOffDay;
                   const isAfterCutOff = useOtCutOff && cell.day > otCutOffDay;
+                  const holiday = holidayMap[cell.iso] || null;
+                  const streakNum = streakMap[cell.iso] || null;
+                  const shiftBadgeText =
+                    shiftMeta &&
+                    (cell.entry.type === 'day12' || cell.entry.type === 'night12') &&
+                    streakNum
+                      ? `${cell.entry.type === 'day12' ? 'M' : 'N'}${streakNum}`
+                      : shiftMeta?.shortLabel;
 
                   return (
                     <button
                       key={cell.key}
                       type="button"
+                      title={
+                        holiday
+                          ? `${cell.iso} — Public Holiday: ${holiday.name}`
+                          : cell.iso
+                      }
                       onClick={() => handleDayClick(cell.iso)}
-                      className={`h-18 sm:h-22 p-1.5 sm:p-2 rounded-xl border text-left flex flex-col justify-between transition cursor-pointer relative ${
+                      className={`h-20 sm:h-24 p-1.5 sm:p-2 rounded-xl border text-left flex flex-col justify-between transition cursor-pointer relative ${
                         shiftMeta
                           ? shiftMeta.tileClass
-                          : cell.isWeekend
-                            ? 'bg-slate-50/90 border-slate-200/80 text-slate-500 hover:border-slate-400'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400'
-                      } ${isAfterCutOff ? 'border-dashed opacity-90' : ''} ${
+                          : holiday
+                            ? 'bg-rose-50/70 border-rose-300 text-rose-900 hover:border-rose-400'
+                            : cell.isWeekend
+                              ? 'bg-slate-50/90 border-slate-200/80 text-slate-500 hover:border-slate-400'
+                              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400'
+                      } ${isAfterCutOff ? 'border-dashed opacity-95' : ''} ${
                         isCutOffDay ? 'ring-1 ring-amber-500' : ''
                       } ${isSelected ? 'ring-2 ring-slate-900 ring-offset-1' : ''}`}
                     >
@@ -620,12 +837,14 @@ export default function CalendarProjectionTab({
                           className={`text-xs font-extrabold tabular-nums ${
                             cell.isToday
                               ? 'px-1.5 py-0.5 rounded-md bg-slate-900 text-white'
-                              : ''
+                              : holiday
+                                ? 'text-rose-700'
+                                : ''
                           }`}
                         >
                           {cell.day}
                         </span>
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-0.5">
                           {isCutOffDay && (
                             <span className="px-1 py-0.5 rounded bg-amber-500 text-slate-950 text-[8px] font-extrabold uppercase leading-none">
                               Cut
@@ -633,15 +852,20 @@ export default function CalendarProjectionTab({
                           )}
                           {shiftMeta && (
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-bold leading-none ${shiftMeta.badgeClass}`}
+                              className={`px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-bold leading-none tabular-nums ${shiftMeta.badgeClass}`}
                             >
-                              {shiftMeta.shortLabel}
+                              {shiftBadgeText}
                             </span>
                           )}
                         </div>
                       </div>
 
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-0.5">
+                        {holiday && (
+                          <span className="block px-1 py-0.5 rounded bg-rose-600/15 text-rose-800 text-[8px] sm:text-[9px] font-bold truncate leading-tight">
+                            {holiday.name}
+                          </span>
+                        )}
                         {shiftMeta ? (
                           <div className="flex items-center justify-between gap-1">
                             <p className="text-[10px] font-semibold truncate hidden sm:block">
@@ -653,13 +877,13 @@ export default function CalendarProjectionTab({
                               </span>
                             )}
                           </div>
-                        ) : (
+                        ) : !holiday ? (
                           <span className="text-[10px] text-slate-400 hidden sm:inline">
                             Off
                           </span>
-                        )}
+                        ) : null}
                         {isAfterCutOff && (
-                          <span className="block text-[8px] font-bold uppercase tracking-tight text-slate-500/90 mt-0.5 truncate">
+                          <span className="block text-[8px] font-bold uppercase tracking-tight text-slate-500/90 truncate">
                             Next Pay
                           </span>
                         )}

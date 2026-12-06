@@ -109,6 +109,32 @@ export default function App() {
     }));
   };
 
+  const handleBulkUpdateRosters = (nextRosters, message) => {
+    setAppState((prev) => ({
+      ...prev,
+      calendarRosters: nextRosters,
+    }));
+    if (message) showToast(message);
+  };
+
+  const handleChangeHolidayState = (stateId) => {
+    setAppState((prev) => ({
+      ...prev,
+      holidayState: stateId,
+    }));
+  };
+
+  const handleSaveCustomHolidays = (syncedMap) => {
+    setAppState((prev) => ({
+      ...prev,
+      customHolidays: {
+        ...(prev.customHolidays || {}),
+        ...syncedMap,
+      },
+    }));
+    showToast(`Saved ${Object.keys(syncedMap).length} Google Calendar holidays`);
+  };
+
   const handleToggleUseCalendarLive = (enabled) => {
     setAppState((prev) => ({
       ...prev,
@@ -177,6 +203,35 @@ export default function App() {
       expenses: prev.expenses.filter((item) => item.id !== id),
     }));
     showToast('Transaction removed from log');
+  };
+
+  const handleImportParsedStatement = ({ expenses: newExps = [], incomes: newIncs = [] }) => {
+    const stampedExps = newExps.map((entry, idx) => ({
+      ...entry,
+      id: `exp-stmt-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    }));
+    const stampedIncs = newIncs.map((entry, idx) => ({
+      ...entry,
+      id: `inc-stmt-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    }));
+
+    setAppState((prev) => ({
+      ...prev,
+      expenses: [...stampedExps, ...(prev.expenses || [])],
+      incomeLogs: [...stampedIncs, ...(prev.incomeLogs || [])],
+    }));
+
+    showToast(
+      `Imported ${stampedExps.length} spendings & ${stampedIncs.length} incomes from bank statement`
+    );
+  };
+
+  const handleDeleteIncomeLog = (id) => {
+    setAppState((prev) => ({
+      ...prev,
+      incomeLogs: (prev.incomeLogs || []).filter((item) => item.id !== id),
+    }));
+    showToast('Income record removed');
   };
 
   const handleAddInvestment = (entry) => {
@@ -301,6 +356,11 @@ export default function App() {
             onChangeActiveMonth={handleChangeActiveCalendarMonth}
             calendarRosters={appState.calendarRosters}
             onUpdateMonthRoster={handleUpdateMonthRoster}
+            onBulkUpdateRosters={handleBulkUpdateRosters}
+            holidayState={appState.holidayState}
+            onChangeHolidayState={handleChangeHolidayState}
+            customHolidays={appState.customHolidays}
+            onSaveCustomHolidays={handleSaveCustomHolidays}
             useCalendarForLivePayroll={appState.useCalendarForLivePayroll}
             onToggleUseCalendarLive={handleToggleUseCalendarLive}
             payrollConfig={appState.payrollConfig}
@@ -325,8 +385,11 @@ export default function App() {
         {activeTab === 'expenses' && (
           <ExpenseLogTab
             expenses={appState.expenses}
+            incomeLogs={appState.incomeLogs || []}
             onAddExpense={handleAddExpense}
             onDeleteExpense={handleDeleteExpense}
+            onImportParsedStatement={handleImportParsedStatement}
+            onDeleteIncomeLog={handleDeleteIncomeLog}
             onExportFilteredCSV={handleExportFilteredCSV}
           />
         )}

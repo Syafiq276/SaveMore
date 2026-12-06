@@ -161,16 +161,52 @@ export function sanitizeImportedState(raw) {
         })
     : createInitialInvestments();
 
+  const holidayState =
+    typeof raw.holidayState === 'string' && raw.holidayState.trim()
+      ? raw.holidayState.trim()
+      : 'selangor';
+
+  const customHolidays = {};
+  if (raw.customHolidays && typeof raw.customHolidays === 'object') {
+    for (const [iso, item] of Object.entries(raw.customHolidays)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !item?.name) continue;
+      customHolidays[iso] = {
+        name: String(item.name).slice(0, 80),
+        source: String(item.source || 'google'),
+      };
+    }
+  }
+
+  const incomeLogs = Array.isArray(raw.incomeLogs)
+    ? raw.incomeLogs
+        .filter((e) => e && typeof e === 'object')
+        .map((e, idx) => ({
+          id: String(e.id || `inc-import-${Date.now()}-${idx}`),
+          date:
+            typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date)
+              ? e.date
+              : new Date().toISOString().slice(0, 10),
+          category:
+            e.category === 'salary_income' ? 'salary_income' : 'other_income',
+          description: String(e.description || 'Bank Credit').slice(0, 140),
+          paymentMethod: String(e.paymentMethod || 'Online Banking'),
+          amount: Math.max(0, Number(e.amount) || 0),
+        }))
+    : [];
+
   return {
-    version: 4,
+    version: 5,
     payrollConfig,
     useCalendarForLivePayroll: Boolean(raw.useCalendarForLivePayroll),
     activeCalendarMonth,
     calendarRosters,
+    holidayState,
+    customHolidays,
     projectionSettings,
     savingsGoal,
     budgets,
     expenses,
+    incomeLogs,
     investments,
   };
 }

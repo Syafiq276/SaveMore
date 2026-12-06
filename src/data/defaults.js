@@ -327,28 +327,166 @@ export const DEFAULT_PROJECTION_SETTINGS = {
   useCalendarOverrides: true,
 };
 
+// 15-day continuous 5/2 & 5/3 cycle: 5 Morning -> 2 Off -> 5 Night -> 3 Off
+export const ROTATING_CYCLE_15 = [
+  'day12', 'day12', 'day12', 'day12', 'day12',
+  'off', 'off',
+  'night12', 'night12', 'night12', 'night12', 'night12',
+  'off', 'off', 'off',
+];
+
+function isoToUtcDayIndex(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+
 /**
- * Generates a realistic 5/2 & 5/3 rotating shift schedule for any YYYY-MM month.
+ * Inspects the end of `prevMonthKey` to detect the exact phase index (0..14)
+ * that Day 1 of the NEXT month should start on so a 5-day shift block never
+ * resets at month boundaries (e.g. Night Day 1 on Dec 31 -> ends on Jan 4!).
+ * Returns null if previous month has no day12/night12 shifts.
  */
-export function generateRotating5253Month(monthKey) {
+export function detectNextMonthPhaseIndex(prevEntries = {}, prevMonthKey) {
+  if (!prevEntries || !prevMonthKey) return null;
+  const [py, pm] = prevMonthKey.split('-').map(Number);
+  const daysInPrev = new Date(py, pm, 0).getDate();
+
+  const typeAt = (dayNum) => {
+    const iso = `${prevMonthKey}-${String(dayNum).padStart(2, '0')}`;
+    return prevEntries[iso]?.type || 'off';
+  };
+
+  const lastType = typeAt(daysInPrev);
+
+  if (lastType === 'day12' || lastType === 'night12') {
+    let streak = 0;
+    for (let d = daysInPrev; d >= 1; d--) {
+      if (typeAt(d) === lastType) {
+        streak += 1;
+      } else {
+        break;
+      }
+    }
+    const baseStart = lastType === 'day12' ? 0 : 7;
+    // Clamp streak at 5 so an extra 6th shift transitions cleanly to Off
+    const clampedStreak = Math.min(streak, 5);
+    return (baseStart + clampedStreak) % 15;
+  }
+
+  // Trailing off days — look back up to 15 days to find whether we just finished Morning or Night
+  let offStreak = 0;
+  let lastWorkType = null;
+  for (let d = daysInPrev; d >= Math.max(1, daysInPrev - 14); d--) {
+    const t = typeAt(d);
+    if (t === 'day12' || t === 'night12') {
+      lastWorkType = t;
+      break;
+    }
+    offStreak += 1;
+  }
+
+  if (!lastWorkType) return null;
+
+  if (lastWorkType === 'day12') {
+    // 2 off days after Morning (indices 5, 6), then Night starts at 7
+    return (5 + offStreak) % 15;
+  }
+  // 3 off days after Night (indices 12, 13, 14), then Morning starts at 0
+  return (12 + offStreak) % 15;
+}
+
+/**
+ * Generates a continuous 5/2 & 5/3 rotating shift schedule for `monthKey`.
+ * If `calendarRosters` has entries in the previous month, automatically continues
+ * the exact previous month's cycle numbering (e.g. Dec 31 N1 -> Jan 1-4 N2..N5).
+ * Otherwise anchors seamlessly from `anchorDateISO` + `anchorPhaseIndex`.
+ */
+export function generateRotating5253Month(
+  monthKey,
+  options = {}
+) {
   const [year, month] = monthKey.split('-').map(Number);
   const daysInMonth = new Date(year, month, 0).getDate();
-  // 15-day repeating cycle: 5 Morning -> 2 Off -> 5 Night -> 3 Off
-  const cycle = [
-    'day12', 'day12', 'day12', 'day12', 'day12',
-    'off', 'off',
-    'night12', 'night12', 'night12', 'night12', 'night12',
-    'off', 'off', 'off',
-  ];
+  const prevMonthKey = addMonthsToKey(monthKey, -1);
+
+  let startPhaseIndex = null;
+
+  if (options.calendarRosters && options.calendarRosters[prevMonthKey]) {
+    startPhaseIndex = detectNextMonthPhaseIndex(
+      options.calendarRosters[prevMonthKey],
+      prevMonthKey
+    );
+  }
+
+  if (startPhaseIndex === null) {
+    const anchorDateISO = options.anchorDateISO || `${monthKey}-01`;
+    const anchorPhaseIndex = Number(options.anchorPhaseIndex) || 0;
+    const diff =
+      isoToUtcDayIndex(`${monthKey}-01`) - isoToUtcDayIndex(anchorDateISO);
+    startPhaseIndex = (((diff + anchorPhaseIndex) % 15) + 15) % 15;
+  }
+
   const entries = {};
   for (let d = 1; d <= daysInMonth; d++) {
-    const type = cycle[(d - 1) % cycle.length];
+    const type = ROTATING_CYCLE_15[(startPhaseIndex + (d - 1)) % 15];
     if (type !== 'off') {
       const iso = `${monthKey}-${String(d).padStart(2, '0')}`;
       entries[iso] = { type, otHours: 0 };
     }
   }
   return entries;
+}
+
+/**
+ * Computes consecutive shift day numbers (`1, 2, 3, 4, 5...`) for every day in `monthKey`,
+ * seamlessly continuing streaks from the previous month's final days!
+ * Example: Dec 31 = Night (#1) -> Jan 1 = Night (#2), Jan 2 = #3, Jan 3 = #4, Jan 4 = #5.
+ */
+export function getShiftStreakMapForMonth(calendarRosters = {}, monthKey) {
+  const [year, month] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const prevMonthKey = addMonthsToKey(monthKey, -1);
+  const prevEntries = calendarRosters?.[prevMonthKey] || {};
+  const currEntries = calendarRosters?.[monthKey] || {};
+
+  // Detect trailing streak at the very end of previous month
+  const [py, pm] = prevMonthKey.split('-').map(Number);
+  const daysInPrev = new Date(py, pm, 0).getDate();
+  let runningType = null;
+  let runningCount = 0;
+
+  const prevLastIso = `${prevMonthKey}-${String(daysInPrev).padStart(2, '0')}`;
+  const prevLastType = prevEntries[prevLastIso]?.type || null;
+  if (prevLastType && prevLastType !== 'off') {
+    runningType = prevLastType;
+    for (let d = daysInPrev; d >= 1; d--) {
+      const iso = `${prevMonthKey}-${String(d).padStart(2, '0')}`;
+      if (prevEntries[iso]?.type === runningType) {
+        runningCount += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  const streakMap = {};
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${monthKey}-${String(d).padStart(2, '0')}`;
+    const t = currEntries[iso]?.type || null;
+    if (!t || t === 'off') {
+      runningType = null;
+      runningCount = 0;
+    } else if (t === runningType) {
+      runningCount += 1;
+      streakMap[iso] = runningCount;
+    } else {
+      runningType = t;
+      runningCount = 1;
+      streakMap[iso] = runningCount;
+    }
+  }
+
+  return streakMap;
 }
 
 /**
@@ -418,19 +556,29 @@ export function createInitialInvestments() {
 export function getDefaultAppState() {
   const currentMonth = getCurrentMonthKey();
   const prevMonth = addMonthsToKey(currentMonth, -1);
+  const prevRoster = generateRotating5253Month(prevMonth, {
+    anchorDateISO: `${prevMonth}-01`,
+    anchorPhaseIndex: 0,
+  });
+  const currRoster = generateRotating5253Month(currentMonth, {
+    calendarRosters: { [prevMonth]: prevRoster },
+  });
   return {
-    version: 4,
+    version: 5,
     payrollConfig: { ...DEFAULT_PAYROLL_CONFIG },
     useCalendarForLivePayroll: false,
     activeCalendarMonth: currentMonth,
     calendarRosters: {
-      [prevMonth]: generateRotating5253Month(prevMonth),
-      [currentMonth]: generateRotating5253Month(currentMonth),
+      [prevMonth]: prevRoster,
+      [currentMonth]: currRoster,
     },
+    holidayState: 'selangor',
+    customHolidays: {},
     projectionSettings: { ...DEFAULT_PROJECTION_SETTINGS },
     savingsGoal: { ...DEFAULT_SAVINGS_GOAL },
     budgets: { ...DEFAULT_BUDGETS },
     expenses: createInitialExpenses(),
+    incomeLogs: [],
     investments: createInitialInvestments(),
   };
 }

@@ -6,7 +6,9 @@ import {
   Search,
   FileSpreadsheet,
   ReceiptText,
+  ArrowDownLeft,
 } from 'lucide-react';
+import BankStatementImporter from './BankStatementImporter';
 import {
   BUDGET_CATEGORIES,
   CATEGORY_MAP,
@@ -24,8 +26,11 @@ import {
 
 export default function ExpenseLogTab({
   expenses,
+  incomeLogs = [],
   onAddExpense,
   onDeleteExpense,
+  onImportParsedStatement,
+  onDeleteIncomeLog,
   onExportFilteredCSV,
 }) {
   const currentMonth = getCurrentMonthKey();
@@ -98,6 +103,24 @@ export default function ExpenseLogTab({
     return { total, living, savings };
   }, [filteredExpenses]);
 
+  const filteredIncomes = useMemo(
+    () =>
+      [...incomeLogs]
+        .filter((item) => {
+          if (monthFilter !== 'all' && !item.date?.startsWith(monthFilter)) {
+            return false;
+          }
+          return true;
+        })
+        .sort((a, b) => (b.date || '').localeCompare(a.date || '')),
+    [incomeLogs, monthFilter]
+  );
+
+  const filteredIncomeTotal = useMemo(
+    () => filteredIncomes.reduce((s, item) => s + (Number(item.amount) || 0), 0),
+    [filteredIncomes]
+  );
+
   const handleSubmit = (e) => {
     e.preventDefault();
     const numericAmount = Number(amount);
@@ -134,6 +157,12 @@ export default function ExpenseLogTab({
 
   return (
     <div className="space-y-6">
+      {/* Smart Bank Statement Upload & Auto-Parser */}
+      <BankStatementImporter
+        existingExpenses={expenses}
+        onImportParsed={onImportParsedStatement}
+      />
+
       {/* Quick-Add Expense Form */}
       <section className="bg-white rounded-2xl shadow-xs border border-slate-200/90 overflow-hidden">
         <div className="px-5 sm:px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
@@ -478,6 +507,75 @@ export default function ExpenseLogTab({
           </div>
         )}
       </section>
+
+      {/* Logged Bank-In Income Credits (from Bank Statements) */}
+      {incomeLogs.length > 0 && (
+        <section className="bg-white rounded-2xl shadow-xs border border-emerald-200 overflow-hidden">
+          <div className="px-5 py-3.5 bg-emerald-900 text-white flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ArrowDownLeft className="w-4 h-4 text-emerald-300" />
+              <h3 className="text-sm font-bold">
+                Logged Bank-In Incomes ({filteredIncomes.length})
+              </h3>
+            </div>
+            <span className="font-mono text-sm font-extrabold text-emerald-300 tabular-nums">
+              +{formatRM(filteredIncomeTotal)}
+            </span>
+          </div>
+
+          {filteredIncomes.length === 0 ? (
+            <p className="p-5 text-xs text-slate-500 text-center">
+              No logged bank-in income records for {formatMonthLabel(monthFilter)}.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-emerald-50/70 border-b border-emerald-100 text-[11px] font-bold uppercase tracking-wider text-emerald-900/70">
+                    <th className="py-2.5 px-4 sm:px-5">Date</th>
+                    <th className="py-2.5 px-4">Type</th>
+                    <th className="py-2.5 px-4">Description</th>
+                    <th className="py-2.5 px-4 text-right">Amount (RM)</th>
+                    <th className="py-2.5 px-4 sm:px-5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-100/70">
+                  {filteredIncomes.map((inc) => (
+                    <tr key={inc.id} className="hover:bg-emerald-50/40">
+                      <td className="py-3 px-4 sm:px-5 whitespace-nowrap text-xs font-medium text-slate-600 tabular-nums">
+                        {formatShortDate(inc.date)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                          {inc.category === 'salary_income'
+                            ? 'Salary / Payroll'
+                            : 'Dividend / Other'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-900">
+                        {inc.description}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                        +{formatRM(inc.amount)}
+                      </td>
+                      <td className="py-3 px-4 sm:px-5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onDeleteIncomeLog(inc.id)}
+                          aria-label={`Delete ${inc.description}`}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }
