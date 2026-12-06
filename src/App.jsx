@@ -47,12 +47,14 @@ export default function App() {
     [appState.payrollConfig]
   );
 
-  // Active Calendar Month payroll
+  // Active Calendar Month payroll (honors 18th Monthly OT Cut-Off + 30/31d Basic)
   const activeCalendarPayroll = useMemo(() => {
     const monthKey = appState.activeCalendarMonth;
-    const entries = appState.calendarRosters?.[monthKey] || {};
-    return calculateCalendarMonthPayroll(entries, {
+    return calculateCalendarMonthPayroll(appState.calendarRosters, {
+      isFullRostersMap: true,
       monthKey,
+      useOtCutOff: appState.payrollConfig.useOtCutOff !== false,
+      otCutOffDay: appState.payrollConfig.otCutOffDay ?? 18,
       isNovProrated:
         appState.payrollConfig.isNovProrated && monthKey?.endsWith('-11'),
       normalMealRate: appState.payrollConfig.normalMealRate,
@@ -265,6 +267,7 @@ export default function App() {
             useCalendarForLivePayroll={appState.useCalendarForLivePayroll}
             onToggleUseCalendarLive={handleToggleUseCalendarLive}
             payrollConfig={appState.payrollConfig}
+            onUpdatePayrollConfig={handleUpdatePayrollConfig}
             budgets={appState.budgets}
             projectionSettings={appState.projectionSettings}
             onUpdateProjectionSettings={handleUpdateProjectionSettings}

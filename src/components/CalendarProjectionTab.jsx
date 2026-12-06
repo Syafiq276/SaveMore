@@ -17,6 +17,8 @@ import {
   CheckCircle2,
   Clock,
   SlidersHorizontal,
+  Scissors,
+  ArrowRight,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -112,6 +114,7 @@ export default function CalendarProjectionTab({
   useCalendarForLivePayroll,
   onToggleUseCalendarLive,
   payrollConfig,
+  onUpdatePayrollConfig,
   budgets,
   projectionSettings,
   onUpdateProjectionSettings,
@@ -123,6 +126,8 @@ export default function CalendarProjectionTab({
   const [showMonthlyTable, setShowMonthlyTable] = useState(false);
 
   const monthEntries = calendarRosters[activeCalendarMonth] || {};
+  const useOtCutOff = payrollConfig.useOtCutOff !== false;
+  const otCutOffDay = payrollConfig.otCutOffDay ?? 18;
 
   // Build calendar grid cells (Monday-first)
   const calendarCells = useMemo(() => {
@@ -152,17 +157,20 @@ export default function CalendarProjectionTab({
     return cells;
   }, [activeCalendarMonth, monthEntries, todayISO]);
 
-  // Payroll summary for the currently viewed calendar month
+  // Payroll summary for the currently viewed calendar month (with 18th OT Cut-Off + 30/31d Basic)
   const calendarMonthPayroll = useMemo(
     () =>
-      calculateCalendarMonthPayroll(monthEntries, {
+      calculateCalendarMonthPayroll(calendarRosters, {
+        isFullRostersMap: true,
         monthKey: activeCalendarMonth,
+        useOtCutOff,
+        otCutOffDay,
         isNovProrated:
           payrollConfig.isNovProrated && activeCalendarMonth.endsWith('-11'),
         normalMealRate: payrollConfig.normalMealRate,
         normalShiftAllowanceEnabled: payrollConfig.normalShiftAllowanceEnabled,
       }),
-    [monthEntries, activeCalendarMonth, payrollConfig]
+    [calendarRosters, activeCalendarMonth, useOtCutOff, otCutOffDay, payrollConfig]
   );
 
   const plannedLivingExpenses = useMemo(
@@ -414,6 +422,58 @@ export default function CalendarProjectionTab({
                 </div>
               </div>
 
+              {/* 18th Monthly OT Cut-Off Toggle Banner */}
+              <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="p-1.5 rounded-lg bg-amber-200/80 text-amber-900 shrink-0 mt-0.5">
+                    <Scissors className="w-4 h-4" />
+                  </div>
+                  <div className="text-xs">
+                    <p className="font-bold text-slate-900">
+                      18th Monthly OT Cut-Off Rule{' '}
+                      <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-200/90 text-amber-950 text-[10px] font-extrabold uppercase">
+                        {useOtCutOff ? 'Active' : 'Off'}
+                      </span>
+                    </p>
+                    <p className="text-slate-600 mt-0.5">
+                      Basic &amp; Transport cover{' '}
+                      <strong className="text-slate-900">
+                        {calendarMonthPayroll.basicPeriodLabel}
+                      </strong>
+                      . OT, Shift &amp; Meal pay cover{' '}
+                      <strong className="text-slate-900">
+                        {calendarMonthPayroll.windowLabel}
+                      </strong>
+                      {useOtCutOff
+                        ? ` — days ${otCutOffDay + 1}–${calendarMonthPayroll.basicMonthDays} roll to ${formatMonthLabel(calendarMonthPayroll.nextMonthKey)}.`
+                        : '.'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={useOtCutOff}
+                  aria-label="Toggle 18th monthly OT cut-off"
+                  onClick={() =>
+                    onUpdatePayrollConfig({
+                      ...payrollConfig,
+                      useOtCutOff: !useOtCutOff,
+                    })
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition cursor-pointer self-end sm:self-center ${
+                    useOtCutOff ? 'bg-slate-900' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition ${
+                      useOtCutOff ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
               {/* Paint Brush Picker */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -537,18 +597,22 @@ export default function CalendarProjectionTab({
                     : null;
                   const isSelected = selectedDayISO === cell.iso;
                   const otHrs = Number(cell.entry?.otHours) || 0;
+                  const isCutOffDay = useOtCutOff && cell.day === otCutOffDay;
+                  const isAfterCutOff = useOtCutOff && cell.day > otCutOffDay;
 
                   return (
                     <button
                       key={cell.key}
                       type="button"
                       onClick={() => handleDayClick(cell.iso)}
-                      className={`h-16 sm:h-20 p-1.5 sm:p-2 rounded-xl border text-left flex flex-col justify-between transition cursor-pointer relative ${
+                      className={`h-18 sm:h-22 p-1.5 sm:p-2 rounded-xl border text-left flex flex-col justify-between transition cursor-pointer relative ${
                         shiftMeta
                           ? shiftMeta.tileClass
                           : cell.isWeekend
                             ? 'bg-slate-50/90 border-slate-200/80 text-slate-500 hover:border-slate-400'
                             : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400'
+                      } ${isAfterCutOff ? 'border-dashed opacity-90' : ''} ${
+                        isCutOffDay ? 'ring-1 ring-amber-500' : ''
                       } ${isSelected ? 'ring-2 ring-slate-900 ring-offset-1' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-1">
@@ -561,30 +625,42 @@ export default function CalendarProjectionTab({
                         >
                           {cell.day}
                         </span>
-                        {shiftMeta && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-bold leading-none ${shiftMeta.badgeClass}`}
-                          >
-                            {shiftMeta.shortLabel}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1">
+                          {isCutOffDay && (
+                            <span className="px-1 py-0.5 rounded bg-amber-500 text-slate-950 text-[8px] font-extrabold uppercase leading-none">
+                              Cut
+                            </span>
+                          )}
+                          {shiftMeta && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-bold leading-none ${shiftMeta.badgeClass}`}
+                            >
+                              {shiftMeta.shortLabel}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="min-w-0">
                         {shiftMeta ? (
-                          <>
+                          <div className="flex items-center justify-between gap-1">
                             <p className="text-[10px] font-semibold truncate hidden sm:block">
                               {shiftMeta.label}
                             </p>
                             {otHrs > 0 && (
-                              <span className="inline-block text-[9px] sm:text-[10px] font-bold px-1 rounded bg-slate-900/10 tabular-nums">
-                                +{otHrs}h OT
+                              <span className="inline-block text-[9px] sm:text-[10px] font-bold px-1 rounded bg-slate-900/10 tabular-nums shrink-0">
+                                +{otHrs}h
                               </span>
                             )}
-                          </>
+                          </div>
                         ) : (
                           <span className="text-[10px] text-slate-400 hidden sm:inline">
                             Off
+                          </span>
+                        )}
+                        {isAfterCutOff && (
+                          <span className="block text-[8px] font-bold uppercase tracking-tight text-slate-500/90 mt-0.5 truncate">
+                            Next Pay
                           </span>
                         )}
                       </div>
@@ -669,6 +745,41 @@ export default function CalendarProjectionTab({
                 <span className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold tabular-nums text-slate-200">
                   {calendarMonthPayroll.totalShiftsWorked} work days
                 </span>
+              </div>
+
+              {/* Period Breakdown Pills (Basic 1-30/31 vs OT 19-18 Cut-Off) */}
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">Basic &amp; Transport:</span>
+                  <span className="font-semibold text-slate-200 tabular-nums">
+                    {calendarMonthPayroll.basicPeriodLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-amber-300 font-medium">OT &amp; Shift Cut-Off:</span>
+                  <span className="font-bold text-amber-300 tabular-nums">
+                    {calendarMonthPayroll.windowLabel}
+                  </span>
+                </div>
+                {useOtCutOff && (
+                  <div className="pt-1.5 mt-1 border-t border-slate-800 flex items-center justify-between text-[10px] text-slate-400">
+                    <span>
+                      Prev ({calendarMonthPayroll.prevPartWorkDays}d) + Curr 1–
+                      {otCutOffDay} ({calendarMonthPayroll.currPartWorkDays}d)
+                    </span>
+                    {calendarMonthPayroll.prevPartWorkDays === 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeActiveMonth(calendarMonthPayroll.prevMonthKey)
+                        }
+                        className="text-amber-400 hover:text-amber-300 font-bold underline cursor-pointer"
+                      >
+                        Plot Prev Month →
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Mix Count Pills */}
@@ -783,6 +894,56 @@ export default function CalendarProjectionTab({
                 </div>
               </div>
             </div>
+
+            {/* Rolled Forward to Next Month Card (Days 19th – 30th/31st) */}
+            {useOtCutOff && (
+              <div className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/90 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="p-1.5 rounded-lg bg-amber-100 text-amber-800">
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">
+                        Rolled to {formatMonthLabel(calendarMonthPayroll.nextMonthKey)}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Post-cutoff shifts ({calendarMonthPayroll.carryForward.label})
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeActiveMonth(calendarMonthPayroll.nextMonthKey)
+                    }
+                    className="text-[11px] font-bold text-slate-700 hover:text-slate-950 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+                  >
+                    View Next
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                    <p className="text-[10px] font-semibold uppercase text-slate-500">
+                      Shifts / OT Banked
+                    </p>
+                    <p className="font-bold text-slate-900 tabular-nums mt-0.5">
+                      {calendarMonthPayroll.carryForward.workDays}d •{' '}
+                      {calendarMonthPayroll.carryForward.otHours}h OT
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80">
+                    <p className="text-[10px] font-semibold uppercase text-amber-800">
+                      Variable Pay Banked
+                    </p>
+                    <p className="font-mono font-extrabold text-amber-900 tabular-nums mt-0.5">
+                      +{formatRM(calendarMonthPayroll.carryForward.totalVariablePay)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -1196,6 +1357,7 @@ export default function CalendarProjectionTab({
                     <thead className="sticky top-0 bg-slate-100 z-10">
                       <tr className="text-[11px] font-bold uppercase tracking-wider text-slate-600 border-b border-slate-200">
                         <th className="py-2.5 px-4">Month</th>
+                        <th className="py-2.5 px-3">OT Cut-Off Window</th>
                         <th className="py-2.5 px-3">Source</th>
                         <th className="py-2.5 px-3 text-right">Net Income</th>
                         <th className="py-2.5 px-3 text-right">Living</th>
@@ -1220,6 +1382,9 @@ export default function CalendarProjectionTab({
                                 +Bonus
                               </span>
                             )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap text-slate-500 tabular-nums">
+                            {m.otWindowLabel}
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <span

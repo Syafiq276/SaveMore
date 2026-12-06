@@ -1,9 +1,10 @@
 /**
- * Malaysian Employment Act 1955 — QC Technician Payroll, Calendar Roster & Multi-Year Projection Engine
+ * Malaysian Employment Act 1955 — QC Technician Payroll, 18th Cut-Off Calendar Roster & Multi-Year Projection Engine
  *
  * Contractual Baseline:
- * - Monthly Base Salary: RM 1,900.00
- * - Fixed Transport Allowance: RM 110.00 / month
+ * - Monthly Base Salary: RM 1,900.00 (prorated across actual calendar days: 28/29/30/31)
+ * - Fixed Transport Allowance: RM 110.00 / month (prorated across actual calendar days)
+ * - OT & Variable Shift Pay Cut-Off: 18th of each month (Prev Month 19th – Current Month 18th)
  * - Statutory Denominator (Section 60I): 26 days/month, 8 normal hours/day
  *
  * Statutory Hourly & Shift Rates:
@@ -22,6 +23,9 @@ export const PAYROLL_CONSTANTS = {
   // November Start Date Proration (Nov 10 – Nov 30 inclusive = 21 of 30 calendar days)
   PRORATION_WORK_DAYS: 21,
   PRORATION_MONTH_DAYS: 30,
+
+  // Monthly OT / Attendance Cut-Off Day (18th of each month: Prev 19th – Curr 18th)
+  DEFAULT_OT_CUTOFF_DAY: 18,
 
   // Employment Act 1955 statutory divisors
   STATUTORY_DAYS_PER_MONTH: 26,
@@ -42,6 +46,127 @@ export const PAYROLL_CONSTANTS = {
   EPF_EMPLOYER_RATE: 0.13, // 13% statutory employer contribution (wages <= RM 5,000)
   SOCSO_EIS_ESTIMATE_RATE: 0.007, // ~0.7% estimated combined SOCSO + EIS
 };
+
+/**
+ * Returns the number of calendar days (28, 29, 30, or 31) in a YYYY-MM month.
+ */
+export function getDaysInMonth(monthKey) {
+  if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return 30;
+  const [y, m] = monthKey.split('-').map(Number);
+  return new Date(y, m, 0).getDate();
+}
+
+/**
+ * Shifts a YYYY-MM key forward or backward by `deltaMonths`.
+ */
+export function addMonthsToKey(monthKey, deltaMonths) {
+  const [y, m] = (monthKey || '2026-12').split('-').map(Number);
+  const d = new Date(y, m - 1 + deltaMonths, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function shortMonthName(monthKey) {
+  const [y, m] = monthKey.split('-').map(Number);
+  const d = new Date(y, m - 1, 1);
+  return d.toLocaleDateString('en-MY', { month: 'short' });
+}
+
+/**
+ * Extracts variable shift entries for a payslip month under the 18th OT Cut-Off rule:
+ * - Basic Salary & Transport cover 1st – 30th/31st of `monthKey`
+ * - OT, Shift Allowances, Meal Subsidies, Rest Day & PH Call-Ins cover:
+ *   Previous Month (cutOffDay + 1 .. end) + Current Month (1 .. cutOffDay)
+ * - Current Month (cutOffDay + 1 .. end) rolls forward into Next Month's payslip.
+ */
+export function getCutOffWindowEntries(
+  calendarRosters = {},
+  monthKey,
+  useOtCutOff = true,
+  otCutOffDay = PAYROLL_CONSTANTS.DEFAULT_OT_CUTOFF_DAY
+) {
+  const safeCutOff = clampNumber(Math.round(Number(otCutOffDay) || 18), 1, 28);
+  const currMonthDays = getDaysInMonth(monthKey);
+  const currMonthName = shortMonthName(monthKey);
+  const currEntries = calendarRosters?.[monthKey] || {};
+
+  if (!useOtCutOff) {
+    const windowEntries = {};
+    for (const [iso, entry] of Object.entries(currEntries)) {
+      if (entry && entry.type && entry.type !== 'off') {
+        windowEntries[iso] = entry;
+      }
+    }
+    return {
+      useOtCutOff: false,
+      otCutOffDay: safeCutOff,
+      prevMonthKey: addMonthsToKey(monthKey, -1),
+      nextMonthKey: addMonthsToKey(monthKey, 1),
+      currMonthDays,
+      windowEntries,
+      carryForwardEntries: {},
+      prevPartWorkDays: 0,
+      currPartWorkDays: Object.keys(windowEntries).length,
+      carryForwardWorkDays: 0,
+      windowLabel: `1 ${currMonthName} – ${currMonthDays} ${currMonthName}`,
+      basicPeriodLabel: `1 ${currMonthName} – ${currMonthDays} ${currMonthName} (${currMonthDays}d)`,
+      carryForwardLabel: '',
+    };
+  }
+
+  const prevMonthKey = addMonthsToKey(monthKey, -1);
+  const nextMonthKey = addMonthsToKey(monthKey, 1);
+  const prevMonthDays = getDaysInMonth(prevMonthKey);
+  const prevMonthName = shortMonthName(prevMonthKey);
+  const prevEntries = calendarRosters?.[prevMonthKey] || {};
+
+  const windowEntries = {};
+  const carryForwardEntries = {};
+  let prevPartWorkDays = 0;
+  let currPartWorkDays = 0;
+  let carryForwardWorkDays = 0;
+
+  // 1. Previous month (cutOffDay + 1 .. end of prev month) -> Paid in THIS month's payslip
+  for (const [iso, entry] of Object.entries(prevEntries)) {
+    if (!entry || !entry.type || entry.type === 'off') continue;
+    const dayNum = Number(iso.slice(8, 10));
+    if (dayNum > safeCutOff) {
+      windowEntries[iso] = entry;
+      prevPartWorkDays += 1;
+    }
+  }
+
+  // 2. Current month split at cutOffDay:
+  //    - Days 1..cutOffDay -> Paid in THIS month's payslip
+  //    - Days (cutOffDay+1)..30/31 -> Rolls over to NEXT month's payslip
+  for (const [iso, entry] of Object.entries(currEntries)) {
+    if (!entry || !entry.type || entry.type === 'off') continue;
+    const dayNum = Number(iso.slice(8, 10));
+    if (dayNum <= safeCutOff) {
+      windowEntries[iso] = entry;
+      currPartWorkDays += 1;
+    } else {
+      carryForwardEntries[iso] = entry;
+      carryForwardWorkDays += 1;
+    }
+  }
+
+  return {
+    useOtCutOff: true,
+    otCutOffDay: safeCutOff,
+    prevMonthKey,
+    nextMonthKey,
+    prevMonthDays,
+    currMonthDays,
+    windowEntries,
+    carryForwardEntries,
+    prevPartWorkDays,
+    currPartWorkDays,
+    carryForwardWorkDays,
+    windowLabel: `${safeCutOff + 1} ${prevMonthName} – ${safeCutOff} ${currMonthName}`,
+    basicPeriodLabel: `1 ${currMonthName} – ${currMonthDays} ${currMonthName} (${currMonthDays}d)`,
+    carryForwardLabel: `${safeCutOff + 1} ${currMonthName} – ${currMonthDays} ${currMonthName}`,
+  };
+}
 
 /**
  * Computes statutory rates dynamically from any monthly base salary
@@ -94,6 +219,106 @@ export function roundSen(amount) {
 }
 
 /**
+ * Computes variable shift earnings (allowances, meals, OT, call-in) from a set of day entries.
+ */
+function tallyVariableEntries(entriesMap = {}, { rates, normalMealRate, normalShiftAllowanceEnabled }) {
+  let dayShifts = 0;
+  let nightShifts = 0;
+  let normalWorkDays = 0;
+  let restDayShifts = 0;
+  let publicHolidayShifts = 0;
+  let voluntaryOtHours = 0;
+
+  for (const entry of Object.values(entriesMap || {})) {
+    if (!entry || !entry.type || entry.type === 'off') continue;
+    switch (entry.type) {
+      case 'day12':
+        dayShifts += 1;
+        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 8);
+        break;
+      case 'night12':
+        nightShifts += 1;
+        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 8);
+        break;
+      case 'normal85':
+        normalWorkDays += 1;
+        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 12);
+        break;
+      case 'rest':
+        restDayShifts += 1;
+        break;
+      case 'ph':
+        publicHolidayShifts += 1;
+        break;
+      default:
+        break;
+    }
+  }
+
+  const dayShiftAllowance = roundSen(
+    dayShifts * PAYROLL_CONSTANTS.DAY_SHIFT_ALLOWANCE +
+      (normalShiftAllowanceEnabled
+        ? normalWorkDays * PAYROLL_CONSTANTS.NORMAL_SHIFT_ALLOWANCE_RATE
+        : 0)
+  );
+  const nightShiftAllowance = roundSen(
+    nightShifts * PAYROLL_CONSTANTS.NIGHT_SHIFT_ALLOWANCE
+  );
+  const shiftAllowance = roundSen(dayShiftAllowance + nightShiftAllowance);
+
+  const shift12Count = dayShifts + nightShifts;
+  const mealSubsidy = roundSen(
+    shift12Count * PAYROLL_CONSTANTS.SHIFT_12H_MEAL_SUBSIDY +
+      normalWorkDays * normalMealRate
+  );
+
+  const mandatoryOtHours =
+    shift12Count * PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT;
+  const normalOtHours = roundSen(mandatoryOtHours + voluntaryOtHours);
+  const normalOtPay = roundSen(normalOtHours * rates.ot15x);
+
+  const restDayPay = roundSen(restDayShifts * rates.restDayPerShift);
+  const publicHolidayPay = roundSen(
+    publicHolidayShifts * rates.publicHolidayPerShift
+  );
+  const callInPay = roundSen(restDayPay + publicHolidayPay);
+
+  const regularWorkDays = shift12Count + normalWorkDays;
+  const totalShiftsWorked = regularWorkDays + restDayShifts + publicHolidayShifts;
+  const totalVariablePay = roundSen(
+    shiftAllowance + mealSubsidy + normalOtPay + callInPay
+  );
+  const totalMonthlyOtHours = roundSen(
+    normalOtHours +
+      (restDayShifts + publicHolidayShifts) *
+        PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT
+  );
+
+  return {
+    dayShifts,
+    nightShifts,
+    normalWorkDays,
+    restDayShifts,
+    publicHolidayShifts,
+    regularWorkDays,
+    totalShiftsWorked,
+    mandatoryOtHours,
+    voluntaryOtHours: roundSen(voluntaryOtHours),
+    normalOtHours,
+    totalMonthlyOtHours,
+    dayShiftAllowance,
+    nightShiftAllowance,
+    shiftAllowance,
+    mealSubsidy,
+    normalOtPay,
+    restDayPay,
+    publicHolidayPay,
+    callInPay,
+    totalVariablePay,
+  };
+}
+
+/**
  * Computes full itemized payslip breakdown under Malaysian Employment Act 1955
  * for Quick Simulator mode (either 12h Rotating or Normal 8am-5pm).
  */
@@ -120,11 +345,23 @@ export function calculatePayroll(config, baseSalaryOverride = PAYROLL_CONSTANTS.
     clampNumber(config.publicHolidayShifts ?? 0, 0, 6)
   );
 
-  // 1. Basic Salary & Fixed Transport Allowance (with optional Nov 10–30 proration)
+  // 1. Basic Salary & Fixed Transport Allowance (prorated across 30 or 31 calendar days)
+  const basicMonthDays = [28, 29, 30, 31].includes(Number(config.basicMonthDays))
+    ? Number(config.basicMonthDays)
+    : PAYROLL_CONSTANTS.PRORATION_MONTH_DAYS;
+  const basicActiveDays = isNovProrated
+    ? PAYROLL_CONSTANTS.PRORATION_WORK_DAYS
+    : clampNumber(
+        Math.round(Number(config.basicActiveDays ?? basicMonthDays)),
+        1,
+        basicMonthDays
+      );
+
   const prorationFactor = isNovProrated
     ? PAYROLL_CONSTANTS.PRORATION_WORK_DAYS / PAYROLL_CONSTANTS.PRORATION_MONTH_DAYS
-    : 1;
+    : basicActiveDays / basicMonthDays;
 
+  const isBasicProrated = isNovProrated || basicActiveDays < basicMonthDays;
   const basicSalary = roundSen(baseSalaryOverride * prorationFactor);
   const transportAllowance = roundSen(
     PAYROLL_CONSTANTS.TRANSPORT_ALLOWANCE * prorationFactor
@@ -204,6 +441,13 @@ export function calculatePayroll(config, baseSalaryOverride = PAYROLL_CONSTANTS.
     source: 'simulator',
     scheduleMode,
     isNovProrated,
+    isBasicProrated,
+    basicActiveDays: isNovProrated
+      ? PAYROLL_CONSTANTS.PRORATION_WORK_DAYS
+      : basicActiveDays,
+    basicMonthDays: isNovProrated
+      ? PAYROLL_CONSTANTS.PRORATION_MONTH_DAYS
+      : basicMonthDays,
     regularWorkDays,
     totalShiftsWorked: regularWorkDays + restDayShifts + publicHolidayShifts,
     dayShifts,
@@ -241,19 +485,21 @@ export function calculatePayroll(config, baseSalaryOverride = PAYROLL_CONSTANTS.
 }
 
 /**
- * Computes full itemized payslip breakdown from a mixed Calendar Roster for a specific month.
- * Supports combining Morning 12h, Night 12h, Normal 8-5 (+ daily voluntary OT),
- * Rest Day Call-In (2.0x), and Public Holiday Call-In (3.0x) within the same month!
+ * Computes full itemized payslip breakdown from Calendar Rosters for a specific month.
  *
- * @param {Object} monthEntries - Map of 'YYYY-MM-DD' -> { type, otHours? }
- * @param {Object} options
- * @param {boolean} options.isNovProrated
- * @param {number} options.normalMealRate - Default daily meal subsidy for normal85 days (0, 5, 8)
- * @param {boolean} options.normalShiftAllowanceEnabled - Optional RM10/day for normal85 days
- * @param {number} options.baseSalaryOverride - Optional monthly base salary for future increment projections
- * @param {string} options.monthKey - e.g. '2026-12'
+ * Supports:
+ * 1. 18th Monthly OT/Shift Cut-Off (Prev Month 19th – Current Month 18th) while
+ *    Basic Salary & Fixed Transport cover 1st – 30th/31st of Current Month.
+ * 2. Automatic carry-forward preview for days 19th – 30th/31st rolling into next month's payslip.
+ * 3. Prorating Basic & Transport accurately to actual month days (28/29/30/31) if a start day is set.
+ *
+ * Backward-compatible: `entriesOrRosters` can be either a single month's entries map
+ * (when `options.useOtCutOff` is false / omitted without rosters) OR the full `calendarRosters` map
+ * when `options.isFullRostersMap` is true.
  */
-export function calculateCalendarMonthPayroll(monthEntries = {}, options = {}) {
+export function calculateCalendarMonthPayroll(entriesOrRosters = {}, options = {}) {
+  const monthKey = options.monthKey || '2026-12';
+  const currMonthDays = getDaysInMonth(monthKey);
   const isNovProrated = Boolean(options.isNovProrated);
   const normalMealRate = [0, 5, 8].includes(Number(options.normalMealRate))
     ? Number(options.normalMealRate)
@@ -264,95 +510,72 @@ export function calculateCalendarMonthPayroll(monthEntries = {}, options = {}) {
       ? Number(options.baseSalaryOverride)
       : PAYROLL_CONSTANTS.BASE_SALARY;
 
+  const useOtCutOff = Boolean(options.useOtCutOff);
+  const otCutOffDay = clampNumber(
+    Math.round(Number(options.otCutOffDay ?? PAYROLL_CONSTANTS.DEFAULT_OT_CUTOFF_DAY)),
+    1,
+    28
+  );
+
   const rates = getStatutoryRates(baseSalaryOverride);
 
-  let dayShifts = 0;
-  let nightShifts = 0;
-  let normalWorkDays = 0;
-  let restDayShifts = 0;
-  let publicHolidayShifts = 0;
-  let voluntaryOtHours = 0;
-
-  for (const entry of Object.values(monthEntries || {})) {
-    if (!entry || !entry.type || entry.type === 'off') continue;
-    switch (entry.type) {
-      case 'day12':
-        dayShifts += 1;
-        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 8);
-        break;
-      case 'night12':
-        nightShifts += 1;
-        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 8);
-        break;
-      case 'normal85':
-        normalWorkDays += 1;
-        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 12);
-        break;
-      case 'rest':
-        restDayShifts += 1;
-        break;
-      case 'ph':
-        publicHolidayShifts += 1;
-        break;
-      default:
-        break;
-    }
+  let windowInfo;
+  if (options.isFullRostersMap) {
+    windowInfo = getCutOffWindowEntries(
+      entriesOrRosters,
+      monthKey,
+      useOtCutOff,
+      otCutOffDay
+    );
+  } else {
+    // Single-month direct map (legacy / unit direct call)
+    windowInfo = getCutOffWindowEntries(
+      { [monthKey]: entriesOrRosters },
+      monthKey,
+      false,
+      otCutOffDay
+    );
   }
 
-  const prorationFactor = isNovProrated
-    ? PAYROLL_CONSTANTS.PRORATION_WORK_DAYS / PAYROLL_CONSTANTS.PRORATION_MONTH_DAYS
-    : 1;
+  // Basic Salary & Transport proration across actual 28/29/30/31 calendar days of `monthKey`
+  let basicActiveDays = currMonthDays;
+  if (isNovProrated && monthKey.endsWith('-11')) {
+    basicActiveDays = PAYROLL_CONSTANTS.PRORATION_WORK_DAYS; // Nov 10 – Nov 30 = 21/30
+  } else if (options.basicStartDay && Number(options.basicStartDay) > 1) {
+    const startDay = clampNumber(Math.round(Number(options.basicStartDay)), 1, currMonthDays);
+    basicActiveDays = currMonthDays - startDay + 1;
+  }
+
+  const prorationFactor = basicActiveDays / currMonthDays;
+  const isBasicProrated = basicActiveDays < currMonthDays;
 
   const basicSalary = roundSen(baseSalaryOverride * prorationFactor);
   const transportAllowance = roundSen(
     PAYROLL_CONSTANTS.TRANSPORT_ALLOWANCE * prorationFactor
   );
 
-  // Shift allowances across mixed days
-  const dayShiftAllowance = roundSen(
-    dayShifts * PAYROLL_CONSTANTS.DAY_SHIFT_ALLOWANCE +
-      (normalShiftAllowanceEnabled
-        ? normalWorkDays * PAYROLL_CONSTANTS.NORMAL_SHIFT_ALLOWANCE_RATE
-        : 0)
-  );
-  const nightShiftAllowance = roundSen(
-    nightShifts * PAYROLL_CONSTANTS.NIGHT_SHIFT_ALLOWANCE
-  );
-  const shiftAllowance = roundSen(dayShiftAllowance + nightShiftAllowance);
+  const tally = tallyVariableEntries(windowInfo.windowEntries, {
+    rates,
+    normalMealRate,
+    normalShiftAllowanceEnabled,
+  });
 
-  // Meal subsidies (RM 8 for 12h shifts, configurable rate for Normal 8-5 days)
-  const shift12Count = dayShifts + nightShifts;
-  const mealSubsidy = roundSen(
-    shift12Count * PAYROLL_CONSTANTS.SHIFT_12H_MEAL_SUBSIDY +
-      normalWorkDays * normalMealRate
-  );
-
-  // Normal OT = 3h mandatory per 12h shift + any voluntary OT hours logged on calendar days
-  const mandatoryOtHours =
-    shift12Count * PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT;
-  const normalOtHours = roundSen(mandatoryOtHours + voluntaryOtHours);
-  const normalOtPay = roundSen(normalOtHours * rates.ot15x);
-
-  // Call-In shifts
-  const restDayPay = roundSen(restDayShifts * rates.restDayPerShift);
-  const publicHolidayPay = roundSen(
-    publicHolidayShifts * rates.publicHolidayPerShift
-  );
-  const callInPay = roundSen(restDayPay + publicHolidayPay);
-
-  const regularWorkDays = shift12Count + normalWorkDays;
-  const totalShiftsWorked = regularWorkDays + restDayShifts + publicHolidayShifts;
+  const carryForwardTally = tallyVariableEntries(windowInfo.carryForwardEntries, {
+    rates,
+    normalMealRate,
+    normalShiftAllowanceEnabled,
+  });
 
   const totalAllowances = roundSen(
-    transportAllowance + shiftAllowance + mealSubsidy
+    transportAllowance + tally.shiftAllowance + tally.mealSubsidy
   );
-  const totalOtAndCallIn = roundSen(normalOtPay + callInPay);
+  const totalOtAndCallIn = roundSen(tally.normalOtPay + tally.callInPay);
   const grossEarnings = roundSen(
     basicSalary + totalAllowances + totalOtAndCallIn
   );
 
   const epfEligibleWage = roundSen(
-    basicSalary + normalOtPay + restDayPay + publicHolidayPay
+    basicSalary + tally.normalOtPay + tally.restDayPay + tally.publicHolidayPay
   );
   const epfEmployee = roundSen(
     epfEligibleWage * PAYROLL_CONSTANTS.EPF_EMPLOYEE_RATE
@@ -366,45 +589,67 @@ export function calculateCalendarMonthPayroll(monthEntries = {}, options = {}) {
   const totalDeductions = roundSen(epfEmployee + socsoEis);
   const netTakeHome = roundSen(Math.max(0, grossEarnings - totalDeductions));
 
-  // Total OT hours including 3h OT inside Rest Day & Public Holiday 12h call-ins
-  const totalMonthlyOtHours = roundSen(
-    normalOtHours +
-      (restDayShifts + publicHolidayShifts) *
-        PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT
-  );
-
   return {
     source: 'calendar',
-    monthKey: options.monthKey || '',
+    monthKey,
     scheduleMode: 'calendar',
     isNovProrated,
-    regularWorkDays,
-    totalShiftsWorked,
-    dayShifts,
-    nightShifts,
-    normalWorkDays,
-    voluntaryOtHours: roundSen(voluntaryOtHours),
-    mandatoryOtHours,
-    totalMonthlyOtHours,
+    isBasicProrated,
+    basicActiveDays,
+    basicMonthDays: currMonthDays,
+
+    // Cut-off metadata
+    useOtCutOff: windowInfo.useOtCutOff,
+    otCutOffDay: windowInfo.otCutOffDay,
+    prevMonthKey: windowInfo.prevMonthKey,
+    nextMonthKey: windowInfo.nextMonthKey,
+    windowLabel: windowInfo.windowLabel,
+    basicPeriodLabel: windowInfo.basicPeriodLabel,
+    prevPartWorkDays: windowInfo.prevPartWorkDays,
+    currPartWorkDays: windowInfo.currPartWorkDays,
+
+    // Carry-forward preview (days 19..30/31 rolling to next month's payslip)
+    carryForward: {
+      label: windowInfo.carryForwardLabel,
+      nextMonthKey: windowInfo.nextMonthKey,
+      workDays: windowInfo.carryForwardWorkDays,
+      otHours: carryForwardTally.totalMonthlyOtHours,
+      otAndCallInPay: roundSen(
+        carryForwardTally.normalOtPay + carryForwardTally.callInPay
+      ),
+      allowancesPay: roundSen(
+        carryForwardTally.shiftAllowance + carryForwardTally.mealSubsidy
+      ),
+      totalVariablePay: carryForwardTally.totalVariablePay,
+    },
+
+    regularWorkDays: tally.regularWorkDays,
+    totalShiftsWorked: tally.totalShiftsWorked,
+    dayShifts: tally.dayShifts,
+    nightShifts: tally.nightShifts,
+    normalWorkDays: tally.normalWorkDays,
+    voluntaryOtHours: tally.voluntaryOtHours,
+    mandatoryOtHours: tally.mandatoryOtHours,
+    totalMonthlyOtHours: tally.totalMonthlyOtHours,
     overStatutoryOtCap:
-      totalMonthlyOtHours > PAYROLL_CONSTANTS.MAX_VOLUNTARY_OT_HOURS,
+      tally.totalMonthlyOtHours > PAYROLL_CONSTANTS.MAX_VOLUNTARY_OT_HOURS,
     normalMealRate,
     normalShiftAllowanceEnabled,
-    restDayShifts,
-    publicHolidayShifts,
+    restDayShifts: tally.restDayShifts,
+    publicHolidayShifts: tally.publicHolidayShifts,
     rates,
 
     basicSalary,
     transportAllowance,
-    dayShiftAllowance,
-    nightShiftAllowance,
-    shiftAllowance,
-    mealSubsidy,
-    normalOtHours,
-    normalOtPay,
-    restDayPay,
-    publicHolidayPay,
-    callInPay,
+    dayShiftAllowance: tally.dayShiftAllowance,
+    nightShiftAllowance: tally.nightShiftAllowance,
+    shiftAllowance: tally.shiftAllowance,
+    mealSubsidy: tally.mealSubsidy,
+    normalOtHours: tally.normalOtHours,
+    normalOtPay: tally.normalOtPay,
+    restDayPay: tally.restDayPay,
+    publicHolidayPay: tally.publicHolidayPay,
+    callInPay: tally.callInPay,
     totalAllowances,
     totalOtAndCallIn,
     grossEarnings,
@@ -422,9 +667,9 @@ export function calculateCalendarMonthPayroll(monthEntries = {}, options = {}) {
  * Generates a month-by-month and year-by-year financial & wealth projection
  * spanning 1 to 5 years (12 to 60 months).
  *
- * Months with custom Calendar Roster entries automatically use their exact
- * calendar-computed take-home pay; unscheduled future months inherit the
- * baseline payroll configuration adjusted for annual increments.
+ * Honors the 18th Monthly OT Cut-Off rule when `useOtCutOff` is enabled:
+ * each calendar-driven month aggregates Prev Month 19th..end + Curr Month 1st..18th
+ * for OT/allowances, while Basic & Transport cover 1st..30th/31st of that month.
  */
 export function calculateMultiYearProjection({
   startMonthKey,
@@ -462,6 +707,9 @@ export function calculateMultiYearProjection({
     15
   );
   const useCalendarOverrides = projectionSettings.useCalendarOverrides !== false;
+  const useOtCutOff = basePayrollConfig?.useOtCutOff !== false;
+  const otCutOffDay =
+    basePayrollConfig?.otCutOffDay ?? PAYROLL_CONSTANTS.DEFAULT_OT_CUTOFF_DAY;
 
   const [startY, startM] = (startMonthKey || '2026-12').split('-').map(Number);
   const monthlyDividendRate = dividendRatePct / 100 / 12;
@@ -479,7 +727,6 @@ export function calculateMultiYearProjection({
   let cumulativeEpfEmployer = 0;
   let calendarDrivenMonths = 0;
 
-  // Group accumulators per projection year (1..safeYears)
   for (let y = 0; y < safeYears; y++) {
     yearlySummary.push({
       yearIndex: y + 1,
@@ -506,35 +753,44 @@ export function calculateMultiYearProjection({
       year: '2-digit',
     });
 
-    const yearIdx = Math.floor(i / 12); // 0-indexed projection year
+    const yearIdx = Math.floor(i / 12);
     const incrementMultiplier = Math.pow(1 + annualIncrementPct / 100, yearIdx);
     const inflationMultiplier = Math.pow(1 + livingInflationPct / 100, yearIdx);
     const projectedBaseSalary = roundSen(
       PAYROLL_CONSTANTS.BASE_SALARY * incrementMultiplier
     );
 
-    const rosterForMonth = calendarRosters[monthKey];
+    const windowInfo = getCutOffWindowEntries(
+      calendarRosters,
+      monthKey,
+      useOtCutOff,
+      otCutOffDay
+    );
     const hasCalendarEntries =
-      useCalendarOverrides &&
-      rosterForMonth &&
-      Object.values(rosterForMonth).some((e) => e && e.type && e.type !== 'off');
+      useCalendarOverrides && Object.keys(windowInfo.windowEntries).length > 0;
 
     let monthPayroll;
     if (hasCalendarEntries) {
       calendarDrivenMonths += 1;
-      monthPayroll = calculateCalendarMonthPayroll(rosterForMonth, {
+      monthPayroll = calculateCalendarMonthPayroll(calendarRosters, {
+        isFullRostersMap: true,
         monthKey,
-        isNovProrated: false,
-        normalMealRate: basePayrollConfig.normalMealRate,
-        normalShiftAllowanceEnabled: basePayrollConfig.normalShiftAllowanceEnabled,
+        useOtCutOff,
+        otCutOffDay,
+        isNovProrated:
+          i === 0 && Boolean(basePayrollConfig?.isNovProrated) && mNum === 11,
+        normalMealRate: basePayrollConfig?.normalMealRate,
+        normalShiftAllowanceEnabled:
+          basePayrollConfig?.normalShiftAllowanceEnabled,
         baseSalaryOverride: projectedBaseSalary,
       });
     } else {
       monthPayroll = calculatePayroll(
         {
           ...basePayrollConfig,
-          // Never prorate future baseline months automatically
-          isNovProrated: i === 0 ? basePayrollConfig.isNovProrated : false,
+          isNovProrated: i === 0 ? basePayrollConfig?.isNovProrated : false,
+          basicActiveDays: getDaysInMonth(monthKey),
+          basicMonthDays: getDaysInMonth(monthKey),
         },
         projectedBaseSalary
       );
@@ -557,7 +813,6 @@ export function calculateMultiYearProjection({
     const monthLiving = roundSen(plannedLivingExpenses * inflationMultiplier);
     const monthSurplus = roundSen(totalNet - monthLiving);
 
-    // Monthly compounding dividend on positive savings balance
     const dividendEarned =
       cumulativeSavingsBalance > 0
         ? roundSen(cumulativeSavingsBalance * monthlyDividendRate)
@@ -583,6 +838,8 @@ export function calculateMultiYearProjection({
       shortLabel,
       yearNumber: yearIdx + 1,
       source: hasCalendarEntries ? 'calendar' : 'baseline',
+      otWindowLabel: windowInfo.windowLabel,
+      basicPeriodLabel: windowInfo.basicPeriodLabel,
       projectedBaseSalary,
       grossIncome: totalGross,
       netIncome: totalNet,
@@ -612,6 +869,8 @@ export function calculateMultiYearProjection({
     years: safeYears,
     totalMonths,
     calendarDrivenMonths,
+    useOtCutOff,
+    otCutOffDay,
     startingSavings,
     endingBalance: cumulativeSavingsBalance,
     totalPrincipalAdded: roundSen(cumulativePrincipalSaved - startingSavings),

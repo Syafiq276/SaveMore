@@ -1,4 +1,5 @@
 import { getCurrentMonthKey, getTodayISO } from '../utils/formatters.js';
+import { addMonthsToKey } from '../utils/payroll.js';
 
 export const BUDGET_CATEGORIES = [
   {
@@ -164,6 +165,10 @@ export const NORMAL_85_QUICK_DAYS = [15, 20, 22, 24, 26];
 export const DEFAULT_PAYROLL_CONFIG = {
   scheduleMode: 'shift12',
   isNovProrated: false,
+  useOtCutOff: true,
+  otCutOffDay: 18,
+  basicMonthDays: 30,
+  basicActiveDays: 30,
   dayShifts: 10,
   nightShifts: 10,
   normalWorkDays: 22,
@@ -365,12 +370,14 @@ export function generateNormalMonFriMonth(monthKey, defaultOtHours = 0) {
 
 export function getDefaultAppState() {
   const currentMonth = getCurrentMonthKey();
+  const prevMonth = addMonthsToKey(currentMonth, -1);
   return {
-    version: 2,
+    version: 3,
     payrollConfig: { ...DEFAULT_PAYROLL_CONFIG },
     useCalendarForLivePayroll: false,
     activeCalendarMonth: currentMonth,
     calendarRosters: {
+      [prevMonth]: generateRotating5253Month(prevMonth),
       [currentMonth]: generateRotating5253Month(currentMonth),
     },
     projectionSettings: { ...DEFAULT_PROJECTION_SETTINGS },

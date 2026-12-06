@@ -230,43 +230,112 @@ export default function ShiftCalcTab({
             </button>
           </div>
 
-          {/* November Start Date Proration Toggle */}
-          <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200/80 flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <p className="text-sm font-bold text-slate-900">
-                  November Start Date Proration (Nov 10 – Nov 30)
+          {/* November Start Date Proration Toggle + 30/31-Day Basic & 18th OT Cut-Off Controls */}
+          <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-sm font-bold text-slate-900">
+                    November Start Date Proration (Nov 10 – Nov 30)
+                  </p>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900">
+                    21 / 30 days
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-1">
+                  Prorates Basic Salary to{' '}
+                  <strong className="tabular-nums">RM 1,330.00</strong> and Fixed
+                  Transport Allowance to{' '}
+                  <strong className="tabular-nums">RM 77.00</strong>. Statutory
+                  ORP/HRP stays anchored to full RM 1,900 contract base.
                 </p>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900">
-                  21 / 30 days
-                </span>
               </div>
-              <p className="text-xs text-slate-600 mt-1">
-                Prorates Basic Salary to{' '}
-                <strong className="tabular-nums">RM 1,330.00</strong> and Fixed
-                Transport Allowance to{' '}
-                <strong className="tabular-nums">RM 77.00</strong>. Statutory
-                ORP/HRP stays anchored to full RM 1,900 contract base.
-              </p>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={payrollConfig.isNovProrated}
+                onClick={() =>
+                  setField('isNovProrated', !payrollConfig.isNovProrated)
+                }
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition cursor-pointer ${
+                  payrollConfig.isNovProrated ? 'bg-slate-900' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
+                    payrollConfig.isNovProrated ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
             </div>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={payrollConfig.isNovProrated}
-              onClick={() =>
-                setField('isNovProrated', !payrollConfig.isNovProrated)
-              }
-              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition cursor-pointer ${
-                payrollConfig.isNovProrated ? 'bg-slate-900' : 'bg-slate-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
-                  payrollConfig.isNovProrated ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
+            {/* Custom 30/31-Day Basic Proration & 18th OT Cut-Off Reference */}
+            {!payrollConfig.isNovProrated && (
+              <div className="pt-3 border-t border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="text-slate-700">
+                  <p className="font-bold text-slate-900">
+                    Basic Proration Basis (30th / 31st) &amp; 18th OT Cut-Off
+                  </p>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    OT cuts off on the <strong>18th</strong> (Prev 19th – Curr 18th);
+                    Basic &amp; Transport prorate to month-end (30d or 31d).
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <select
+                    aria-label="Month length for basic proration"
+                    value={payrollConfig.basicMonthDays ?? 30}
+                    onChange={(e) => {
+                      const days = Number(e.target.value);
+                      onUpdateConfig({
+                        ...payrollConfig,
+                        basicMonthDays: days,
+                        basicActiveDays: Math.min(
+                          payrollConfig.basicActiveDays ?? days,
+                          days
+                        ),
+                      });
+                    }}
+                    className="px-2 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                  >
+                    <option value={30}>30-day mo</option>
+                    <option value={31}>31-day mo</option>
+                    <option value={28}>28-day mo</option>
+                    <option value={29}>29-day mo</option>
+                  </select>
+
+                  <div className="flex items-center gap-1 bg-white border border-amber-300 rounded-lg px-2 py-1">
+                    <input
+                      type="number"
+                      min={1}
+                      max={payrollConfig.basicMonthDays ?? 30}
+                      aria-label="Active calendar days for basic salary"
+                      value={
+                        payrollConfig.basicActiveDays ??
+                        payrollConfig.basicMonthDays ??
+                        30
+                      }
+                      onChange={(e) =>
+                        setField(
+                          'basicActiveDays',
+                          clampNumber(
+                            Math.round(Number(e.target.value) || 1),
+                            1,
+                            payrollConfig.basicMonthDays ?? 30
+                          )
+                        )
+                      }
+                      className="w-10 text-center text-xs font-extrabold tabular-nums text-slate-900 outline-none"
+                    />
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      / {payrollConfig.basicMonthDays ?? 30}d
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
@@ -601,9 +670,9 @@ export default function ShiftCalcTab({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="text-slate-200 font-medium">Basic Salary</span>
-                    {payroll.isNovProrated && (
+                    {payroll.isBasicProrated && (
                       <span className="ml-1.5 text-[11px] text-amber-400">
-                        (21/30d)
+                        ({payroll.basicActiveDays}/{payroll.basicMonthDays}d)
                       </span>
                     )}
                   </div>
