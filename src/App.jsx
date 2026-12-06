@@ -15,6 +15,7 @@ import {
   loadAppState,
   saveAppState,
   sanitizeImportedState,
+  summarizeAppState,
   exportExpensesToCSV,
   exportInvestmentsToCSV,
   exportBackupJSON,
@@ -36,7 +37,7 @@ export default function App() {
   // Auto-dismiss notification toast
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(null), 3200);
+    const timer = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -295,8 +296,13 @@ export default function App() {
   };
 
   const handleExportJSON = () => {
-    exportBackupJSON(appState);
-    showToast('Downloaded full JSON backup');
+    const counts = exportBackupJSON({
+      ...appState,
+      dashboardMonth,
+    });
+    showToast(
+      `Full backup saved: ${counts.expenses} expenses, ${counts.incomeLogs} incomes, ${counts.investments} investments, ${counts.calendarMonths} calendar mo & all settings`
+    );
   };
 
   const handleImportJSON = (file) => {
@@ -305,9 +311,14 @@ export default function App() {
       try {
         const parsed = JSON.parse(String(reader.result));
         const restored = sanitizeImportedState(parsed);
+        saveAppState(restored);
         setAppState(restored);
+        if (restored.dashboardMonth) {
+          setDashboardMonth(restored.dashboardMonth);
+        }
+        const counts = summarizeAppState(restored);
         showToast(
-          `Restored backup (${restored.expenses.length} expense records)`
+          `Restored full backup: ${counts.expenses} expenses, ${counts.incomeLogs} incomes, ${counts.investments} investments, ${counts.calendarMonths} calendar mo, budgets & shift settings`
         );
       } catch (err) {
         showToast(

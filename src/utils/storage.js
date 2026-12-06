@@ -49,10 +49,14 @@ export function saveAppState(state) {
 /**
  * Validates and merges any loaded or imported JSON backup into a clean app state object.
  */
-export function sanitizeImportedState(raw) {
-  if (!raw || typeof raw !== 'object') {
+export function sanitizeImportedState(input) {
+  if (!input || typeof input !== 'object') {
     throw new Error('Invalid backup format: expected a JSON object.');
   }
+  const raw =
+    input.data && typeof input.data === 'object' && !Array.isArray(input.data)
+      ? input.data
+      : input;
 
   const payrollConfig = {
     ...DEFAULT_PAYROLL_CONFIG,
@@ -194,11 +198,19 @@ export function sanitizeImportedState(raw) {
         }))
     : [];
 
+  const dashboardMonth =
+    raw.dashboardMonth === 'all' ||
+    (typeof raw.dashboardMonth === 'string' &&
+      /^\d{4}-\d{2}$/.test(raw.dashboardMonth))
+      ? raw.dashboardMonth
+      : currentMonth;
+
   return {
     version: 5,
     payrollConfig,
     useCalendarForLivePayroll: Boolean(raw.useCalendarForLivePayroll),
     activeCalendarMonth,
+    dashboardMonth,
     calendarRosters,
     holidayState,
     customHolidays,
@@ -208,6 +220,28 @@ export function sanitizeImportedState(raw) {
     expenses,
     incomeLogs,
     investments,
+  };
+}
+
+/**
+ * Counts every major section inside an app state object for transparent backup/restore summaries.
+ */
+export function summarizeAppState(state = {}) {
+  const calendarMonths = Object.values(state.calendarRosters || {}).filter(
+    (m) => m && Object.keys(m).length > 0
+  ).length;
+  const scheduledShiftDays = Object.values(state.calendarRosters || {}).reduce(
+    (sum, m) => sum + (m ? Object.keys(m).length : 0),
+    0
+  );
+  return {
+    expenses: Array.isArray(state.expenses) ? state.expenses.length : 0,
+    incomeLogs: Array.isArray(state.incomeLogs) ? state.incomeLogs.length : 0,
+    investments: Array.isArray(state.investments) ? state.investments.length : 0,
+    calendarMonths,
+    scheduledShiftDays,
+    customHolidays: Object.keys(state.customHolidays || {}).length,
+    budgetCategories: Object.keys(state.budgets || {}).length,
   };
 }
 
@@ -274,20 +308,38 @@ export function exportExpensesToCSV(expenses, label = 'all') {
 }
 
 /**
- * Exports full application backup (payroll settings, goals, budgets, expenses) as JSON.
+ * Exports COMPLETE application backup (shift settings, calendar rosters, holidays,
+ * 1–5yr projection settings, savings goals, budgets, expenses, bank-in incomes,
+ * and investment portfolio) as a single JSON snapshot.
  */
 export function exportBackupJSON(state) {
+  const counts = summarizeAppState(state);
   const payload = {
-    app: 'SaveMore MY — QC Technician Shift Earnings & Expense Tracker',
+    app: 'SaveMore MY — Full System Backup',
+    schemaVersion: 5,
     exportedAt: new Date().toISOString(),
+    sectionsIncluded: [
+      'payrollConfig',
+      'calendarRosters',
+      'holidayState',
+      'customHolidays',
+      'projectionSettings',
+      'savingsGoal',
+      'budgets',
+      'expenses',
+      'incomeLogs',
+      'investments',
+    ],
+    counts,
     ...state,
   };
   const stamp = new Date().toISOString().slice(0, 10);
   triggerDownload(
-    `savemore-backup-${stamp}.json`,
+    `savemore-full-backup-${stamp}.json`,
     JSON.stringify(payload, null, 2),
     'application/json;charset=utf-8;'
   );
+  return counts;
 }
 
 /**
