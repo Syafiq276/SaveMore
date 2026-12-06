@@ -544,9 +544,11 @@ export default function DashboardTab({
                 Gross Income Breakdown
               </h3>
               <p className="text-xs text-slate-500">
-                {payroll.scheduleMode === 'shift12'
-                  ? `12h Rotating (${payroll.dayShifts}D / ${payroll.nightShifts}N)`
-                  : `Normal 8–5 (${payroll.normalWorkDays}d + ${payroll.voluntaryOtHours}h OT)`}
+                {payroll.source === 'calendar'
+                  ? `Calendar (${payroll.dayShifts}M / ${payroll.nightShifts}N / ${payroll.normalWorkDays}×8–5)`
+                  : payroll.scheduleMode === 'shift12'
+                    ? `12h Rotating (${payroll.dayShifts}D / ${payroll.nightShifts}N)`
+                    : `Normal 8–5 (${payroll.normalWorkDays}d + ${payroll.voluntaryOtHours}h OT)`}
                 {payroll.isNovProrated ? ' • Nov Prorated' : ''}
               </p>
             </div>

@@ -1,11 +1,15 @@
 import {
   BUDGET_CATEGORIES,
+  CALENDAR_SHIFT_MAP,
   CATEGORY_MAP,
   DEFAULT_BUDGETS,
   DEFAULT_PAYROLL_CONFIG,
+  DEFAULT_PROJECTION_SETTINGS,
   DEFAULT_SAVINGS_GOAL,
+  generateRotating5253Month,
   getDefaultAppState,
 } from '../data/defaults.js';
+import { getCurrentMonthKey } from './formatters.js';
 
 export const STORAGE_KEY = 'savemore_qc_tracker_v1';
 
@@ -90,9 +94,51 @@ export function sanitizeImportedState(raw) {
         }))
     : [];
 
+  const currentMonth = getCurrentMonthKey();
+  const activeCalendarMonth =
+    typeof raw.activeCalendarMonth === 'string' &&
+    /^\d{4}-\d{2}$/.test(raw.activeCalendarMonth)
+      ? raw.activeCalendarMonth
+      : currentMonth;
+
+  const calendarRosters = {};
+  if (raw.calendarRosters && typeof raw.calendarRosters === 'object') {
+    for (const [mKey, monthMap] of Object.entries(raw.calendarRosters)) {
+      if (!/^\d{4}-\d{2}$/.test(mKey) || !monthMap || typeof monthMap !== 'object') {
+        continue;
+      }
+      const cleanMonth = {};
+      for (const [iso, entry] of Object.entries(monthMap)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || !entry || typeof entry !== 'object') {
+          continue;
+        }
+        if (CALENDAR_SHIFT_MAP[entry.type] && entry.type !== 'off') {
+          cleanMonth[iso] = {
+            type: entry.type,
+            otHours: Math.max(0, Math.min(12, Number(entry.otHours) || 0)),
+          };
+        }
+      }
+      calendarRosters[mKey] = cleanMonth;
+    }
+  } else {
+    calendarRosters[currentMonth] = generateRotating5253Month(currentMonth);
+  }
+
+  const projectionSettings = {
+    ...DEFAULT_PROJECTION_SETTINGS,
+    ...(raw.projectionSettings && typeof raw.projectionSettings === 'object'
+      ? raw.projectionSettings
+      : {}),
+  };
+
   return {
-    version: 1,
+    version: 2,
     payrollConfig,
+    useCalendarForLivePayroll: Boolean(raw.useCalendarForLivePayroll),
+    activeCalendarMonth,
+    calendarRosters,
+    projectionSettings,
     savingsGoal,
     budgets,
     expenses,

@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import {
   LayoutDashboard,
   Calculator,
+  CalendarRange,
   ReceiptText,
   PieChart,
   Download,
@@ -15,6 +16,7 @@ import { formatRM } from '../utils/formatters';
 const NAV_TABS = [
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
   { id: 'calculator', label: 'Shift & Payslip', shortLabel: 'Payslip', icon: Calculator },
+  { id: 'calendar', label: 'Calendar & Forecast', shortLabel: 'Calendar', icon: CalendarRange },
   { id: 'expenses', label: 'Expense Log', shortLabel: 'Expenses', icon: ReceiptText },
   { id: 'budget', label: 'Budget Blueprint', shortLabel: 'Budget', icon: PieChart },
 ];
@@ -76,7 +78,11 @@ export default function Header({
               {formatRM(payroll.netTakeHome)}
             </span>
             <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-700 text-slate-200">
-              {payroll.scheduleMode === 'shift12' ? '12h Shift' : '8–5 Normal'}
+              {payroll.source === 'calendar'
+                ? 'Calendar'
+                : payroll.scheduleMode === 'shift12'
+                  ? '12h Shift'
+                  : '8–5 Normal'}
             </span>
           </div>
 

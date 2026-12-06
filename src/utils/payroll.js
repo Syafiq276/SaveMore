@@ -1,5 +1,5 @@
 /**
- * Malaysian Employment Act 1955 — QC Technician Payroll & Overtime Engine
+ * Malaysian Employment Act 1955 — QC Technician Payroll, Calendar Roster & Multi-Year Projection Engine
  *
  * Contractual Baseline:
  * - Monthly Base Salary: RM 1,900.00
@@ -39,49 +39,43 @@ export const PAYROLL_CONSTANTS = {
 
   // Statutory Deduction Rates
   EPF_EMPLOYEE_RATE: 0.11, // 11% employee statutory contribution
+  EPF_EMPLOYER_RATE: 0.13, // 13% statutory employer contribution (wages <= RM 5,000)
   SOCSO_EIS_ESTIMATE_RATE: 0.007, // ~0.7% estimated combined SOCSO + EIS
 };
 
 /**
- * Exact statutory Ordinary Rate of Pay (ORP) per day.
- * RM 1,900 / 26 = RM 73.076923... (displays as RM 73.08/day)
+ * Computes statutory rates dynamically from any monthly base salary
+ * (supports default RM 1,900 contract base AND future annual increments in multi-year projections).
  */
-export const STATUTORY_ORP =
-  PAYROLL_CONSTANTS.BASE_SALARY / PAYROLL_CONSTANTS.STATUTORY_DAYS_PER_MONTH;
+export function getStatutoryRates(baseSalary = PAYROLL_CONSTANTS.BASE_SALARY) {
+  const orp = baseSalary / PAYROLL_CONSTANTS.STATUTORY_DAYS_PER_MONTH;
+  const hrp = orp / PAYROLL_CONSTANTS.NORMAL_HOURS_PER_DAY;
+  const ot15x = hrp * 1.5;
+  const mandatoryOtPerShift =
+    PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT * ot15x;
+  const restDayPerShift =
+    2 * orp + PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT * hrp * 2.0;
+  const publicHolidayPerShift =
+    2 * orp + PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT * hrp * 3.0;
 
-/**
- * Exact statutory Hourly Rate of Pay (HRP) per hour.
- * ORP / 8 = RM 9.134615... (displays as RM 9.135/hr)
- */
-export const STATUTORY_HRP =
-  STATUTORY_ORP / PAYROLL_CONSTANTS.NORMAL_HOURS_PER_DAY;
+  return {
+    orp,
+    hrp,
+    ot15x,
+    mandatoryOtPerShift,
+    restDayPerShift,
+    publicHolidayPerShift,
+  };
+}
 
-/**
- * Normal overtime rate at 1.5x HRP (~RM 13.70/hr).
- */
-export const OT_RATE_1_5X = STATUTORY_HRP * 1.5;
+const BASE_RATES = getStatutoryRates(PAYROLL_CONSTANTS.BASE_SALARY);
 
-/**
- * Mandatory overtime pay per 12-hour rotating shift (3 hrs @ 1.5x HRP = ~RM 41.11/shift).
- */
-export const MANDATORY_OT_PER_SHIFT =
-  PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT * OT_RATE_1_5X;
-
-/**
- * Rest Day 12-hour call-in shift pay:
- * 2 days' ORP (for normal 8 hrs on rest day) + 3 hrs OT @ 2.0x HRP = ~RM 200.96/shift.
- */
-export const REST_DAY_SHIFT_PAY =
-  2 * STATUTORY_ORP +
-  PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT * STATUTORY_HRP * 2.0;
-
-/**
- * Public Holiday 12-hour call-in shift pay:
- * 2 days' ORP (extra statutory pay on PH) + 3 hrs OT @ 3.0x HRP = ~RM 228.37/shift.
- */
-export const PUBLIC_HOLIDAY_SHIFT_PAY =
-  2 * STATUTORY_ORP +
-  PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT * STATUTORY_HRP * 3.0;
+export const STATUTORY_ORP = BASE_RATES.orp;
+export const STATUTORY_HRP = BASE_RATES.hrp;
+export const OT_RATE_1_5X = BASE_RATES.ot15x;
+export const MANDATORY_OT_PER_SHIFT = BASE_RATES.mandatoryOtPerShift;
+export const REST_DAY_SHIFT_PAY = BASE_RATES.restDayPerShift;
+export const PUBLIC_HOLIDAY_SHIFT_PAY = BASE_RATES.publicHolidayPerShift;
 
 /**
  * Clamp a numeric input safely between min and max.
@@ -100,24 +94,13 @@ export function roundSen(amount) {
 }
 
 /**
- * Computes full itemized payslip breakdown under Malaysian Employment Act 1955.
- *
- * @param {Object} config - Shift and schedule configuration
- * @param {'shift12' | 'normal85'} config.scheduleMode
- * @param {boolean} config.isNovProrated - Nov 10 – Nov 30 proration (21/30 days)
- * @param {number} config.dayShifts - Day shifts in 12h mode (0–31)
- * @param {number} config.nightShifts - Night shifts in 12h mode (0–31)
- * @param {number} config.normalWorkDays - Work days in normal 8–5 mode (0–31)
- * @param {number} config.voluntaryOtHours - Voluntary OT hours in 8–5 mode (0–104)
- * @param {number} config.normalMealRate - Daily meal subsidy in 8–5 mode (0, 5, or 8)
- * @param {boolean} config.normalShiftAllowanceEnabled - Optional RM 10/day allowance in 8–5 mode
- * @param {number} config.restDayShifts - Extra 12h Rest Day call-in shifts (0–10)
- * @param {number} config.publicHolidayShifts - Extra 12h Public Holiday call-in shifts (0–6)
- * @returns {Object} Detailed payroll & payslip summary
+ * Computes full itemized payslip breakdown under Malaysian Employment Act 1955
+ * for Quick Simulator mode (either 12h Rotating or Normal 8am-5pm).
  */
-export function calculatePayroll(config) {
+export function calculatePayroll(config, baseSalaryOverride = PAYROLL_CONSTANTS.BASE_SALARY) {
   const scheduleMode = config.scheduleMode === 'normal85' ? 'normal85' : 'shift12';
   const isNovProrated = Boolean(config.isNovProrated);
+  const rates = getStatutoryRates(baseSalaryOverride);
 
   // Sanitize shift & hour inputs
   const dayShifts = Math.round(clampNumber(config.dayShifts ?? 10, 0, 31));
@@ -142,12 +125,12 @@ export function calculatePayroll(config) {
     ? PAYROLL_CONSTANTS.PRORATION_WORK_DAYS / PAYROLL_CONSTANTS.PRORATION_MONTH_DAYS
     : 1;
 
-  const basicSalary = roundSen(PAYROLL_CONSTANTS.BASE_SALARY * prorationFactor);
+  const basicSalary = roundSen(baseSalaryOverride * prorationFactor);
   const transportAllowance = roundSen(
     PAYROLL_CONSTANTS.TRANSPORT_ALLOWANCE * prorationFactor
   );
 
-  // 2. Schedule-Mode Specific Earnings (Normal OT, Shift Allowances, Meal Subsidy)
+  // 2. Schedule-Mode Specific Earnings
   let regularWorkDays = 0;
   let dayShiftAllowance = 0;
   let nightShiftAllowance = 0;
@@ -168,7 +151,7 @@ export function calculatePayroll(config) {
     );
     normalOtHours =
       regularWorkDays * PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT;
-    normalOtPay = roundSen(regularWorkDays * MANDATORY_OT_PER_SHIFT);
+    normalOtPay = roundSen(regularWorkDays * rates.mandatoryOtPerShift);
   } else {
     regularWorkDays = normalWorkDays;
     dayShiftAllowance = normalShiftAllowanceEnabled
@@ -178,13 +161,13 @@ export function calculatePayroll(config) {
     shiftAllowance = dayShiftAllowance;
     mealSubsidy = roundSen(normalWorkDays * normalMealRate);
     normalOtHours = voluntaryOtHours;
-    normalOtPay = roundSen(voluntaryOtHours * OT_RATE_1_5X);
+    normalOtPay = roundSen(voluntaryOtHours * rates.ot15x);
   }
 
-  // 3. Extra Call-In Shifts (Available in both schedule modes)
-  const restDayPay = roundSen(restDayShifts * REST_DAY_SHIFT_PAY);
+  // 3. Extra Call-In Shifts
+  const restDayPay = roundSen(restDayShifts * rates.restDayPerShift);
   const publicHolidayPay = roundSen(
-    publicHolidayShifts * PUBLIC_HOLIDAY_SHIFT_PAY
+    publicHolidayShifts * rates.publicHolidayPerShift
   );
   const callInPay = roundSen(restDayPay + publicHolidayPay);
 
@@ -198,13 +181,15 @@ export function calculatePayroll(config) {
   );
 
   // 5. Statutory Deductions
-  // EPF (11% Employee): Applies to Basic + Normal OT + Rest Day Pay + Public Holiday Pay
-  // Excludes Transport, Shift, and Meal allowances per contractual payroll rule.
+  // EPF (11% Employee): Basic + Normal OT + Rest Day + Public Holiday (excludes allowances)
   const epfEligibleWage = roundSen(
     basicSalary + normalOtPay + restDayPay + publicHolidayPay
   );
   const epfEmployee = roundSen(
     epfEligibleWage * PAYROLL_CONSTANTS.EPF_EMPLOYEE_RATE
+  );
+  const epfEmployer = roundSen(
+    epfEligibleWage * PAYROLL_CONSTANTS.EPF_EMPLOYER_RATE
   );
 
   // SOCSO & EIS combined estimate (~0.7% of Gross Earnings)
@@ -216,6 +201,7 @@ export function calculatePayroll(config) {
   const netTakeHome = roundSen(Math.max(0, grossEarnings - totalDeductions));
 
   return {
+    source: 'simulator',
     scheduleMode,
     isNovProrated,
     regularWorkDays,
@@ -228,18 +214,8 @@ export function calculatePayroll(config) {
     normalShiftAllowanceEnabled,
     restDayShifts,
     publicHolidayShifts,
+    rates,
 
-    // Statutory reference rates
-    rates: {
-      orp: STATUTORY_ORP,
-      hrp: STATUTORY_HRP,
-      ot15x: OT_RATE_1_5X,
-      mandatoryOtPerShift: MANDATORY_OT_PER_SHIFT,
-      restDayPerShift: REST_DAY_SHIFT_PAY,
-      publicHolidayPerShift: PUBLIC_HOLIDAY_SHIFT_PAY,
-    },
-
-    // Itemized Earnings
     basicSalary,
     transportAllowance,
     dayShiftAllowance,
@@ -255,12 +231,403 @@ export function calculatePayroll(config) {
     totalOtAndCallIn,
     grossEarnings,
 
-    // Statutory Deductions & Net Bank-In
     epfEligibleWage,
     epfEmployee,
+    epfEmployer,
     socsoEis,
     totalDeductions,
     netTakeHome,
+  };
+}
+
+/**
+ * Computes full itemized payslip breakdown from a mixed Calendar Roster for a specific month.
+ * Supports combining Morning 12h, Night 12h, Normal 8-5 (+ daily voluntary OT),
+ * Rest Day Call-In (2.0x), and Public Holiday Call-In (3.0x) within the same month!
+ *
+ * @param {Object} monthEntries - Map of 'YYYY-MM-DD' -> { type, otHours? }
+ * @param {Object} options
+ * @param {boolean} options.isNovProrated
+ * @param {number} options.normalMealRate - Default daily meal subsidy for normal85 days (0, 5, 8)
+ * @param {boolean} options.normalShiftAllowanceEnabled - Optional RM10/day for normal85 days
+ * @param {number} options.baseSalaryOverride - Optional monthly base salary for future increment projections
+ * @param {string} options.monthKey - e.g. '2026-12'
+ */
+export function calculateCalendarMonthPayroll(monthEntries = {}, options = {}) {
+  const isNovProrated = Boolean(options.isNovProrated);
+  const normalMealRate = [0, 5, 8].includes(Number(options.normalMealRate))
+    ? Number(options.normalMealRate)
+    : 5;
+  const normalShiftAllowanceEnabled = Boolean(options.normalShiftAllowanceEnabled);
+  const baseSalaryOverride =
+    Number(options.baseSalaryOverride) > 0
+      ? Number(options.baseSalaryOverride)
+      : PAYROLL_CONSTANTS.BASE_SALARY;
+
+  const rates = getStatutoryRates(baseSalaryOverride);
+
+  let dayShifts = 0;
+  let nightShifts = 0;
+  let normalWorkDays = 0;
+  let restDayShifts = 0;
+  let publicHolidayShifts = 0;
+  let voluntaryOtHours = 0;
+
+  for (const entry of Object.values(monthEntries || {})) {
+    if (!entry || !entry.type || entry.type === 'off') continue;
+    switch (entry.type) {
+      case 'day12':
+        dayShifts += 1;
+        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 8);
+        break;
+      case 'night12':
+        nightShifts += 1;
+        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 8);
+        break;
+      case 'normal85':
+        normalWorkDays += 1;
+        voluntaryOtHours += clampNumber(entry.otHours ?? 0, 0, 12);
+        break;
+      case 'rest':
+        restDayShifts += 1;
+        break;
+      case 'ph':
+        publicHolidayShifts += 1;
+        break;
+      default:
+        break;
+    }
+  }
+
+  const prorationFactor = isNovProrated
+    ? PAYROLL_CONSTANTS.PRORATION_WORK_DAYS / PAYROLL_CONSTANTS.PRORATION_MONTH_DAYS
+    : 1;
+
+  const basicSalary = roundSen(baseSalaryOverride * prorationFactor);
+  const transportAllowance = roundSen(
+    PAYROLL_CONSTANTS.TRANSPORT_ALLOWANCE * prorationFactor
+  );
+
+  // Shift allowances across mixed days
+  const dayShiftAllowance = roundSen(
+    dayShifts * PAYROLL_CONSTANTS.DAY_SHIFT_ALLOWANCE +
+      (normalShiftAllowanceEnabled
+        ? normalWorkDays * PAYROLL_CONSTANTS.NORMAL_SHIFT_ALLOWANCE_RATE
+        : 0)
+  );
+  const nightShiftAllowance = roundSen(
+    nightShifts * PAYROLL_CONSTANTS.NIGHT_SHIFT_ALLOWANCE
+  );
+  const shiftAllowance = roundSen(dayShiftAllowance + nightShiftAllowance);
+
+  // Meal subsidies (RM 8 for 12h shifts, configurable rate for Normal 8-5 days)
+  const shift12Count = dayShifts + nightShifts;
+  const mealSubsidy = roundSen(
+    shift12Count * PAYROLL_CONSTANTS.SHIFT_12H_MEAL_SUBSIDY +
+      normalWorkDays * normalMealRate
+  );
+
+  // Normal OT = 3h mandatory per 12h shift + any voluntary OT hours logged on calendar days
+  const mandatoryOtHours =
+    shift12Count * PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT;
+  const normalOtHours = roundSen(mandatoryOtHours + voluntaryOtHours);
+  const normalOtPay = roundSen(normalOtHours * rates.ot15x);
+
+  // Call-In shifts
+  const restDayPay = roundSen(restDayShifts * rates.restDayPerShift);
+  const publicHolidayPay = roundSen(
+    publicHolidayShifts * rates.publicHolidayPerShift
+  );
+  const callInPay = roundSen(restDayPay + publicHolidayPay);
+
+  const regularWorkDays = shift12Count + normalWorkDays;
+  const totalShiftsWorked = regularWorkDays + restDayShifts + publicHolidayShifts;
+
+  const totalAllowances = roundSen(
+    transportAllowance + shiftAllowance + mealSubsidy
+  );
+  const totalOtAndCallIn = roundSen(normalOtPay + callInPay);
+  const grossEarnings = roundSen(
+    basicSalary + totalAllowances + totalOtAndCallIn
+  );
+
+  const epfEligibleWage = roundSen(
+    basicSalary + normalOtPay + restDayPay + publicHolidayPay
+  );
+  const epfEmployee = roundSen(
+    epfEligibleWage * PAYROLL_CONSTANTS.EPF_EMPLOYEE_RATE
+  );
+  const epfEmployer = roundSen(
+    epfEligibleWage * PAYROLL_CONSTANTS.EPF_EMPLOYER_RATE
+  );
+  const socsoEis = roundSen(
+    grossEarnings * PAYROLL_CONSTANTS.SOCSO_EIS_ESTIMATE_RATE
+  );
+  const totalDeductions = roundSen(epfEmployee + socsoEis);
+  const netTakeHome = roundSen(Math.max(0, grossEarnings - totalDeductions));
+
+  // Total OT hours including 3h OT inside Rest Day & Public Holiday 12h call-ins
+  const totalMonthlyOtHours = roundSen(
+    normalOtHours +
+      (restDayShifts + publicHolidayShifts) *
+        PAYROLL_CONSTANTS.MANDATORY_OT_HOURS_PER_SHIFT
+  );
+
+  return {
+    source: 'calendar',
+    monthKey: options.monthKey || '',
+    scheduleMode: 'calendar',
+    isNovProrated,
+    regularWorkDays,
+    totalShiftsWorked,
+    dayShifts,
+    nightShifts,
+    normalWorkDays,
+    voluntaryOtHours: roundSen(voluntaryOtHours),
+    mandatoryOtHours,
+    totalMonthlyOtHours,
+    overStatutoryOtCap:
+      totalMonthlyOtHours > PAYROLL_CONSTANTS.MAX_VOLUNTARY_OT_HOURS,
+    normalMealRate,
+    normalShiftAllowanceEnabled,
+    restDayShifts,
+    publicHolidayShifts,
+    rates,
+
+    basicSalary,
+    transportAllowance,
+    dayShiftAllowance,
+    nightShiftAllowance,
+    shiftAllowance,
+    mealSubsidy,
+    normalOtHours,
+    normalOtPay,
+    restDayPay,
+    publicHolidayPay,
+    callInPay,
+    totalAllowances,
+    totalOtAndCallIn,
+    grossEarnings,
+
+    epfEligibleWage,
+    epfEmployee,
+    epfEmployer,
+    socsoEis,
+    totalDeductions,
+    netTakeHome,
+  };
+}
+
+/**
+ * Generates a month-by-month and year-by-year financial & wealth projection
+ * spanning 1 to 5 years (12 to 60 months).
+ *
+ * Months with custom Calendar Roster entries automatically use their exact
+ * calendar-computed take-home pay; unscheduled future months inherit the
+ * baseline payroll configuration adjusted for annual increments.
+ */
+export function calculateMultiYearProjection({
+  startMonthKey,
+  years = 1,
+  basePayrollConfig,
+  calendarRosters = {},
+  plannedLivingExpenses = 0,
+  projectionSettings = {},
+}) {
+  const safeYears = clampNumber(Math.round(Number(years) || 1), 1, 5);
+  const totalMonths = safeYears * 12;
+
+  const startingSavings = Math.max(
+    0,
+    Number(projectionSettings.startingSavings) || 0
+  );
+  const annualIncrementPct = clampNumber(
+    projectionSettings.annualIncrementPct ?? 5,
+    0,
+    25
+  );
+  const annualBonusMonths = clampNumber(
+    projectionSettings.annualBonusMonths ?? 1,
+    0,
+    6
+  );
+  const dividendRatePct = clampNumber(
+    projectionSettings.dividendRatePct ?? 5.25,
+    0,
+    20
+  );
+  const livingInflationPct = clampNumber(
+    projectionSettings.livingInflationPct ?? 2.5,
+    0,
+    15
+  );
+  const useCalendarOverrides = projectionSettings.useCalendarOverrides !== false;
+
+  const [startY, startM] = (startMonthKey || '2026-12').split('-').map(Number);
+  const monthlyDividendRate = dividendRatePct / 100 / 12;
+
+  const monthlyTimeline = [];
+  const yearlySummary = [];
+
+  let cumulativeSavingsBalance = startingSavings;
+  let cumulativePrincipalSaved = startingSavings;
+  let cumulativeDividends = 0;
+  let cumulativeNetIncome = 0;
+  let cumulativeGrossIncome = 0;
+  let cumulativeLivingExpenses = 0;
+  let cumulativeEpfEmployee = 0;
+  let cumulativeEpfEmployer = 0;
+  let calendarDrivenMonths = 0;
+
+  // Group accumulators per projection year (1..safeYears)
+  for (let y = 0; y < safeYears; y++) {
+    yearlySummary.push({
+      yearIndex: y + 1,
+      label: `Year ${y + 1}`,
+      grossIncome: 0,
+      netIncome: 0,
+      bonusNet: 0,
+      livingExpenses: 0,
+      netSaved: 0,
+      dividendsEarned: 0,
+      epfAddedTotal: 0,
+      endingBalance: 0,
+      calendarMonthsCount: 0,
+    });
+  }
+
+  for (let i = 0; i < totalMonths; i++) {
+    const date = new Date(startY, startM - 1 + i, 1);
+    const yNum = date.getFullYear();
+    const mNum = date.getMonth() + 1;
+    const monthKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+    const shortLabel = date.toLocaleDateString('en-MY', {
+      month: 'short',
+      year: '2-digit',
+    });
+
+    const yearIdx = Math.floor(i / 12); // 0-indexed projection year
+    const incrementMultiplier = Math.pow(1 + annualIncrementPct / 100, yearIdx);
+    const inflationMultiplier = Math.pow(1 + livingInflationPct / 100, yearIdx);
+    const projectedBaseSalary = roundSen(
+      PAYROLL_CONSTANTS.BASE_SALARY * incrementMultiplier
+    );
+
+    const rosterForMonth = calendarRosters[monthKey];
+    const hasCalendarEntries =
+      useCalendarOverrides &&
+      rosterForMonth &&
+      Object.values(rosterForMonth).some((e) => e && e.type && e.type !== 'off');
+
+    let monthPayroll;
+    if (hasCalendarEntries) {
+      calendarDrivenMonths += 1;
+      monthPayroll = calculateCalendarMonthPayroll(rosterForMonth, {
+        monthKey,
+        isNovProrated: false,
+        normalMealRate: basePayrollConfig.normalMealRate,
+        normalShiftAllowanceEnabled: basePayrollConfig.normalShiftAllowanceEnabled,
+        baseSalaryOverride: projectedBaseSalary,
+      });
+    } else {
+      monthPayroll = calculatePayroll(
+        {
+          ...basePayrollConfig,
+          // Never prorate future baseline months automatically
+          isNovProrated: i === 0 ? basePayrollConfig.isNovProrated : false,
+        },
+        projectedBaseSalary
+      );
+    }
+
+    // Annual Bonus / AWS paid in December (subject to 11% EPF employee & 13% employer)
+    let bonusGross = 0;
+    let bonusEpfEmployee = 0;
+    let bonusEpfEmployer = 0;
+    let bonusNet = 0;
+    if (mNum === 12 && annualBonusMonths > 0) {
+      bonusGross = roundSen(projectedBaseSalary * annualBonusMonths);
+      bonusEpfEmployee = roundSen(bonusGross * PAYROLL_CONSTANTS.EPF_EMPLOYEE_RATE);
+      bonusEpfEmployer = roundSen(bonusGross * PAYROLL_CONSTANTS.EPF_EMPLOYER_RATE);
+      bonusNet = roundSen(bonusGross - bonusEpfEmployee);
+    }
+
+    const totalGross = roundSen(monthPayroll.grossEarnings + bonusGross);
+    const totalNet = roundSen(monthPayroll.netTakeHome + bonusNet);
+    const monthLiving = roundSen(plannedLivingExpenses * inflationMultiplier);
+    const monthSurplus = roundSen(totalNet - monthLiving);
+
+    // Monthly compounding dividend on positive savings balance
+    const dividendEarned =
+      cumulativeSavingsBalance > 0
+        ? roundSen(cumulativeSavingsBalance * monthlyDividendRate)
+        : 0;
+
+    cumulativeSavingsBalance = roundSen(
+      cumulativeSavingsBalance + dividendEarned + monthSurplus
+    );
+    cumulativePrincipalSaved = roundSen(cumulativePrincipalSaved + monthSurplus);
+    cumulativeDividends = roundSen(cumulativeDividends + dividendEarned);
+    cumulativeNetIncome = roundSen(cumulativeNetIncome + totalNet);
+    cumulativeGrossIncome = roundSen(cumulativeGrossIncome + totalGross);
+    cumulativeLivingExpenses = roundSen(cumulativeLivingExpenses + monthLiving);
+
+    const monthEpfEmp = roundSen(monthPayroll.epfEmployee + bonusEpfEmployee);
+    const monthEpfEr = roundSen(monthPayroll.epfEmployer + bonusEpfEmployer);
+    cumulativeEpfEmployee = roundSen(cumulativeEpfEmployee + monthEpfEmp);
+    cumulativeEpfEmployer = roundSen(cumulativeEpfEmployer + monthEpfEr);
+
+    monthlyTimeline.push({
+      index: i + 1,
+      monthKey,
+      shortLabel,
+      yearNumber: yearIdx + 1,
+      source: hasCalendarEntries ? 'calendar' : 'baseline',
+      projectedBaseSalary,
+      grossIncome: totalGross,
+      netIncome: totalNet,
+      bonusNet,
+      livingExpenses: monthLiving,
+      monthlySavings: monthSurplus,
+      dividendEarned,
+      cumulativeBalance: cumulativeSavingsBalance,
+      cumulativePrincipal: cumulativePrincipalSaved,
+      cumulativeNetIncome,
+      epfAdded: roundSen(monthEpfEmp + monthEpfEr),
+    });
+
+    const ys = yearlySummary[yearIdx];
+    ys.grossIncome = roundSen(ys.grossIncome + totalGross);
+    ys.netIncome = roundSen(ys.netIncome + totalNet);
+    ys.bonusNet = roundSen(ys.bonusNet + bonusNet);
+    ys.livingExpenses = roundSen(ys.livingExpenses + monthLiving);
+    ys.netSaved = roundSen(ys.netSaved + monthSurplus);
+    ys.dividendsEarned = roundSen(ys.dividendsEarned + dividendEarned);
+    ys.epfAddedTotal = roundSen(ys.epfAddedTotal + monthEpfEmp + monthEpfEr);
+    ys.endingBalance = cumulativeSavingsBalance;
+    if (hasCalendarEntries) ys.calendarMonthsCount += 1;
+  }
+
+  return {
+    years: safeYears,
+    totalMonths,
+    calendarDrivenMonths,
+    startingSavings,
+    endingBalance: cumulativeSavingsBalance,
+    totalPrincipalAdded: roundSen(cumulativePrincipalSaved - startingSavings),
+    totalDividendsEarned: cumulativeDividends,
+    totalGrossIncome: cumulativeGrossIncome,
+    totalNetIncome: cumulativeNetIncome,
+    totalLivingExpenses: cumulativeLivingExpenses,
+    totalEpfEmployee: cumulativeEpfEmployee,
+    totalEpfEmployer: cumulativeEpfEmployer,
+    totalEpfCombined: roundSen(cumulativeEpfEmployee + cumulativeEpfEmployer),
+    averageMonthlyNet: roundSen(cumulativeNetIncome / totalMonths),
+    averageMonthlySavings: roundSen(
+      (cumulativePrincipalSaved - startingSavings) / totalMonths
+    ),
+    monthlyTimeline,
+    yearlySummary,
   };
 }
 
@@ -282,7 +649,6 @@ export function calculateSavingsPlan({
   const monthlyGap = roundSen(availableSurplus - requiredMonthlySavings);
   const isOnTrack = availableSurplus >= requiredMonthlySavings && safeTarget > 0;
 
-  // Estimated months to reach target at full max save capacity
   let estimatedMonthsExact = null;
   let estimatedMonthsCeil = null;
   if (safeTarget === 0) {

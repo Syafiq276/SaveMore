@@ -239,10 +239,141 @@ export function createInitialExpenses() {
   ];
 }
 
+export const CALENDAR_SHIFT_TYPES = [
+  {
+    id: 'day12',
+    label: 'Morning 12h',
+    shortLabel: 'M12',
+    hours: '8am–8pm',
+    summary: 'RM10 shift + RM8 meal + 3h OT',
+    chipClass: 'bg-amber-100 text-amber-900 border-amber-300',
+    tileClass: 'bg-amber-50 border-amber-300 text-amber-950',
+    badgeClass: 'bg-amber-500 text-white',
+    dotColor: '#f59e0b',
+  },
+  {
+    id: 'night12',
+    label: 'Night 12h',
+    shortLabel: 'N12',
+    hours: '8pm–8am',
+    summary: 'RM15 shift + RM8 meal + 3h OT',
+    chipClass: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+    tileClass: 'bg-indigo-50 border-indigo-300 text-indigo-950',
+    badgeClass: 'bg-indigo-600 text-white',
+    dotColor: '#4f46e5',
+  },
+  {
+    id: 'normal85',
+    label: 'Normal 8–5',
+    shortLabel: '8–5',
+    hours: '8am–5pm',
+    summary: '0 auto-OT + custom OT hrs',
+    chipClass: 'bg-sky-100 text-sky-900 border-sky-300',
+    tileClass: 'bg-sky-50 border-sky-300 text-sky-950',
+    badgeClass: 'bg-sky-600 text-white',
+    dotColor: '#0284c7',
+  },
+  {
+    id: 'rest',
+    label: 'Rest Day 2.0x',
+    shortLabel: 'RD',
+    hours: '12h Call-In',
+    summary: 'RM 200.96/shift (2.0x)',
+    chipClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+    tileClass: 'bg-emerald-50 border-emerald-300 text-emerald-950',
+    badgeClass: 'bg-emerald-600 text-white',
+    dotColor: '#10b981',
+  },
+  {
+    id: 'ph',
+    label: 'Public Hol 3.0x',
+    shortLabel: 'PH',
+    hours: '12h Call-In',
+    summary: 'RM 228.37/shift (3.0x)',
+    chipClass: 'bg-rose-100 text-rose-900 border-rose-300',
+    tileClass: 'bg-rose-50 border-rose-300 text-rose-950',
+    badgeClass: 'bg-rose-600 text-white',
+    dotColor: '#e11d48',
+  },
+  {
+    id: 'off',
+    label: 'Off / Clear',
+    shortLabel: 'OFF',
+    hours: 'Rest Day',
+    summary: 'Remove shift from day',
+    chipClass: 'bg-slate-100 text-slate-700 border-slate-300',
+    tileClass: 'bg-white border-slate-200 text-slate-500',
+    badgeClass: 'bg-slate-400 text-white',
+    dotColor: '#94a3b8',
+  },
+];
+
+export const CALENDAR_SHIFT_MAP = Object.fromEntries(
+  CALENDAR_SHIFT_TYPES.map((s) => [s.id, s])
+);
+
+export const DEFAULT_PROJECTION_SETTINGS = {
+  years: 1,
+  startingSavings: 0,
+  annualIncrementPct: 5,
+  annualBonusMonths: 1,
+  dividendRatePct: 5.25,
+  livingInflationPct: 2.5,
+  useCalendarOverrides: true,
+};
+
+/**
+ * Generates a realistic 5/2 & 5/3 rotating shift schedule for any YYYY-MM month.
+ */
+export function generateRotating5253Month(monthKey) {
+  const [year, month] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  // 15-day repeating cycle: 5 Morning -> 2 Off -> 5 Night -> 3 Off
+  const cycle = [
+    'day12', 'day12', 'day12', 'day12', 'day12',
+    'off', 'off',
+    'night12', 'night12', 'night12', 'night12', 'night12',
+    'off', 'off', 'off',
+  ];
+  const entries = {};
+  for (let d = 1; d <= daysInMonth; d++) {
+    const type = cycle[(d - 1) % cycle.length];
+    if (type !== 'off') {
+      const iso = `${monthKey}-${String(d).padStart(2, '0')}`;
+      entries[iso] = { type, otHours: 0 };
+    }
+  }
+  return entries;
+}
+
+/**
+ * Generates a standard Mon–Fri Normal 8am–5pm schedule for any YYYY-MM month.
+ */
+export function generateNormalMonFriMonth(monthKey, defaultOtHours = 0) {
+  const [year, month] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const entries = {};
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dow = new Date(year, month - 1, d).getDay(); // 0=Sun, 6=Sat
+    if (dow >= 1 && dow <= 5) {
+      const iso = `${monthKey}-${String(d).padStart(2, '0')}`;
+      entries[iso] = { type: 'normal85', otHours: defaultOtHours };
+    }
+  }
+  return entries;
+}
+
 export function getDefaultAppState() {
+  const currentMonth = getCurrentMonthKey();
   return {
-    version: 1,
+    version: 2,
     payrollConfig: { ...DEFAULT_PAYROLL_CONFIG },
+    useCalendarForLivePayroll: false,
+    activeCalendarMonth: currentMonth,
+    calendarRosters: {
+      [currentMonth]: generateRotating5253Month(currentMonth),
+    },
+    projectionSettings: { ...DEFAULT_PROJECTION_SETTINGS },
     savingsGoal: { ...DEFAULT_SAVINGS_GOAL },
     budgets: { ...DEFAULT_BUDGETS },
     expenses: createInitialExpenses(),

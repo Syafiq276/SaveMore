@@ -3,9 +3,13 @@ import { CheckCircle2, AlertCircle } from 'lucide-react';
 import Header from './components/Header';
 import DashboardTab from './components/DashboardTab';
 import ShiftCalcTab from './components/ShiftCalcTab';
+import CalendarProjectionTab from './components/CalendarProjectionTab';
 import ExpenseLogTab from './components/ExpenseLogTab';
 import BudgetTab from './components/BudgetTab';
-import { calculatePayroll } from './utils/payroll';
+import {
+  calculateCalendarMonthPayroll,
+  calculatePayroll,
+} from './utils/payroll';
 import {
   loadAppState,
   saveAppState,
@@ -14,7 +18,7 @@ import {
   exportBackupJSON,
 } from './utils/storage';
 import { getDefaultAppState } from './data/defaults';
-import { formatRM } from './utils/formatters';
+import { formatMonthLabel, formatRM } from './utils/formatters';
 
 export default function App() {
   const [appState, setAppState] = useState(() => loadAppState());
@@ -37,11 +41,34 @@ export default function App() {
     setToast({ message, tone, id: Date.now() });
   };
 
-  // Live Malaysian Employment Act 1955 payroll computation
-  const payroll = useMemo(
+  // Simulator payroll (always available for Shift & Payslip Calculator)
+  const simulatorPayroll = useMemo(
     () => calculatePayroll(appState.payrollConfig),
     [appState.payrollConfig]
   );
+
+  // Active Calendar Month payroll
+  const activeCalendarPayroll = useMemo(() => {
+    const monthKey = appState.activeCalendarMonth;
+    const entries = appState.calendarRosters?.[monthKey] || {};
+    return calculateCalendarMonthPayroll(entries, {
+      monthKey,
+      isNovProrated:
+        appState.payrollConfig.isNovProrated && monthKey?.endsWith('-11'),
+      normalMealRate: appState.payrollConfig.normalMealRate,
+      normalShiftAllowanceEnabled:
+        appState.payrollConfig.normalShiftAllowanceEnabled,
+    });
+  }, [
+    appState.activeCalendarMonth,
+    appState.calendarRosters,
+    appState.payrollConfig,
+  ]);
+
+  // Active live payroll driving Dashboard, Header, and Budget Blueprint
+  const livePayroll = appState.useCalendarForLivePayroll
+    ? activeCalendarPayroll
+    : simulatorPayroll;
 
   const handleUpdatePayrollConfig = (nextConfig) => {
     setAppState((prev) => ({
@@ -59,6 +86,42 @@ export default function App() {
       },
     }));
     showToast(`Applied preset: ${preset.name}`);
+  };
+
+  const handleChangeActiveCalendarMonth = (monthKey) => {
+    setAppState((prev) => ({
+      ...prev,
+      activeCalendarMonth: monthKey,
+    }));
+  };
+
+  const handleUpdateMonthRoster = (monthKey, monthEntries) => {
+    setAppState((prev) => ({
+      ...prev,
+      calendarRosters: {
+        ...prev.calendarRosters,
+        [monthKey]: monthEntries,
+      },
+    }));
+  };
+
+  const handleToggleUseCalendarLive = (enabled) => {
+    setAppState((prev) => ({
+      ...prev,
+      useCalendarForLivePayroll: enabled,
+    }));
+    showToast(
+      enabled
+        ? `Dashboard now synced to ${formatMonthLabel(appState.activeCalendarMonth)} calendar`
+        : 'Dashboard switched back to Quick Shift Simulator'
+    );
+  };
+
+  const handleUpdateProjectionSettings = (nextSettings) => {
+    setAppState((prev) => ({
+      ...prev,
+      projectionSettings: nextSettings,
+    }));
   };
 
   const handleSavingsGoalChange = (nextGoal) => {
@@ -152,7 +215,7 @@ export default function App() {
 
   const handleResetDemo = () => {
     const confirmed = window.confirm(
-      'Reset shift settings, budget targets, savings goals, and expense log back to default values?'
+      'Reset shift settings, calendar rosters, budget targets, savings goals, and expense log back to default values?'
     );
     if (!confirmed) return;
     setAppState(getDefaultAppState());
@@ -164,7 +227,7 @@ export default function App() {
       <Header
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        payroll={payroll}
+        payroll={livePayroll}
         onExportCSV={handleExportAllCSV}
         onExportJSON={handleExportJSON}
         onImportJSON={handleImportJSON}
@@ -174,7 +237,7 @@ export default function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {activeTab === 'dashboard' && (
           <DashboardTab
-            payroll={payroll}
+            payroll={livePayroll}
             budgets={appState.budgets}
             expenses={appState.expenses}
             savingsGoal={appState.savingsGoal}
@@ -187,9 +250,24 @@ export default function App() {
         {activeTab === 'calculator' && (
           <ShiftCalcTab
             payrollConfig={appState.payrollConfig}
-            payroll={payroll}
+            payroll={simulatorPayroll}
             onUpdateConfig={handleUpdatePayrollConfig}
             onApplyPreset={handleApplyRosterPreset}
+          />
+        )}
+
+        {activeTab === 'calendar' && (
+          <CalendarProjectionTab
+            activeCalendarMonth={appState.activeCalendarMonth}
+            onChangeActiveMonth={handleChangeActiveCalendarMonth}
+            calendarRosters={appState.calendarRosters}
+            onUpdateMonthRoster={handleUpdateMonthRoster}
+            useCalendarForLivePayroll={appState.useCalendarForLivePayroll}
+            onToggleUseCalendarLive={handleToggleUseCalendarLive}
+            payrollConfig={appState.payrollConfig}
+            budgets={appState.budgets}
+            projectionSettings={appState.projectionSettings}
+            onUpdateProjectionSettings={handleUpdateProjectionSettings}
           />
         )}
 
@@ -204,7 +282,7 @@ export default function App() {
 
         {activeTab === 'budget' && (
           <BudgetTab
-            payroll={payroll}
+            payroll={livePayroll}
             budgets={appState.budgets}
             onUpdateBudget={handleUpdateBudget}
             onSyncMaxSaveToBudget={handleSyncMaxSaveToBudget}
