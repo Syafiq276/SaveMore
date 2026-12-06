@@ -31,24 +31,16 @@ npm run dev
 
 Pushing to `testing` runs a build check in GitHub Actions (`.github/workflows/deploy-testing.yml`) and **never** deploys to cPanel.
 
-## Production Deployment (Automated via cPanel HTTPS UAPI — `main` Only)
+## Production Deployment (cPanel Git™ Version Control — `main` Only)
 
 When tested locally on `testing` and ready to release:
 
 1. Merge `testing` → `main` and push.
-2. GitHub Actions (`.github/workflows/deploy-live.yml`) automatically:
-   - Builds `dist/` and syncs it onto **`main`**.
-   - Calls cPanel HTTPS UAPI (`port 2083`) to run **Update from Remote** (`VersionControl/update`) and **Deploy HEAD Commit** (`VersionControlDeployment/create`).
-   - `.cpanel.yml` executes `scripts/cpanel-deploy.sh`, copying `dist/` into `/home3/syafiqde/public_html/SaveMore/` and logging to `/home3/syafiqde/logs/savemore-deploy.log`.
-
-### One-Time Auto-Deploy Setup (30 Seconds)
-
-1. In **cPanel → Security → Manage API Tokens → Create**:
-   - Name: `github-savemore` (no expiry) → copy the generated token.
-2. In **GitHub Repo → Settings → Secrets and variables → Actions → Secrets**:
-   - Add **`CPANEL_API_TOKEN`** = *(paste your cPanel API token)*
-   - *(Optional)* Add **`CPANEL_HOST`** if your cPanel login hostname differs from `syafiqdev.xyz` (e.g. `server123.hostingprovider.com`).
-   - *(Optional)* Add **`CPANEL_USERNAME`** (defaults to `syafiqde`).
+2. GitHub Actions (`.github/workflows/deploy-live.yml`) automatically builds `dist/` and keeps it synced on **`main`**.
+3. In **cPanel → Git™ Version Control → `SaveMore` → Manage → Pull or Deploy**:
+   - Click **Update from Remote**.
+   - Click **Deploy HEAD Commit**.
+   - Root `.cpanel.yml` executes `scripts/cpanel-deploy.sh`, copying `dist/` into `/home3/syafiqde/public_html/SaveMore/` and writing a timestamped log to `/home3/syafiqde/logs/savemore-deploy.log`.
 
 ### Viewing Deployment Logs
 
